@@ -1,0 +1,14 @@
+# 运行依赖。安装后由 requirements.lock.txt 提供精确版本（pip freeze 生成）。
+# 这里用最小版本约束，避免因某个小版本不存在而导致安装失败。
+fastapi>=0.115
+uvicorn[standard]>=0.34
+openai>=1.59
+pandas>=2.2
+numpy>=2.0
+matplotlib>=3.9
+python-multipart>=0.0.20
+pydantic>=2.10
+
+# 开发依赖
+pytest>=8.3
+httpx>=0.28

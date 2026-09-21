@@ -681,6 +681,9 @@ class Sandbox:
                 self.globals,
             )
             if value is not None:
+                # numpy 标量的 repr 形如 np.int64(11600)，转成原生类型更好读
+                if isinstance(value, np.generic):
+                    value = value.item()
                 print(repr(value), file=self._stdout)
         else:
             exec(
@@ -690,9 +693,12 @@ class Sandbox:
 
     @staticmethod
     def _truncate(text: str) -> str:
+        """截断到 MAX_OUTPUT_CHARS。注意：省略提示也要算进长度内。"""
         if len(text) <= MAX_OUTPUT_CHARS:
             return text
-        return text[:MAX_OUTPUT_CHARS] + f"\n...[已截断，原长 {len(text)} 字符]"
+        suffix = f"\n...[已截断，原长 {len(text)} 字符]"
+        keep = max(0, MAX_OUTPUT_CHARS - len(suffix))
+        return text[:keep] + suffix
 ```
 
 - [ ] **Step 4: 运行测试确认通过**

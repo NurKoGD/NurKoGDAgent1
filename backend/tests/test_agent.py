@@ -1,0 +1,120 @@
+"""T6 的验收测试 —— Agent 主循环。★ 项目心脏
+
+契约：
+  - agent.py 导出 RunContext(session_id, tool_ctx, max_steps) / build_system_prompt(df)
+    / run_analysis(question, llm, ctx) -> Iterator[Event]
+  - run_analysis 是**生成器**，逐条 yield 事件（不是 return 列表）
+  - seq 从 1 开始单调递增
+  - assistant 的 tool_calls 消息与 tool 结果消息**必须成对追加**
+  - 模型不再请求工具即视为完成；达到 max_steps 则 yield StoppedEvent
+"""
+import pandas as pd
+import pytest
+
+from backend.agent import RunContext, build_system_prompt, run_analysis
+from backend.events import AnswerEvent, ObservationEvent, StoppedEvent, ToolCallEvent
+from backend.llm import FakeLLM, Reply, ToolCall
+from backend.sandbox import Sandbox
+from backend.tools import ToolContext
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    df = pd.DataFrame({"月份": [1, 2, 3], "金额": [3200, 2800, 5600]})
+    return RunContext(
+        session_id="s1",
+        tool_ctx=ToolContext(df=df, sandbox=Sandbox(df=df, chart_dir=tmp_path)),
+        max_steps=5,
+    )
+
+
+def types_of(events):
+    return [e.type for e in events]
+
+
+def test_immediate_answer_needs_no_tool(ctx):
+    llm = FakeLLM([Reply(content="你好", tool_calls=[])])
+    events = list(run_analysis("你好", llm, ctx))
+    assert types_of(events) == ["answer"]
+    assert events[0].text == "你好"
+
+
+def test_tool_call_cycle_then_answer(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id="c1", name="inspect_data", args={})]),
+        Reply(content="答案是 3 月", tool_calls=[]),
+    ])
+    events = list(run_analysis("哪个月最高", llm, ctx))
+    assert types_of(events) == ["tool_call", "observation", "answer"]
+    obs = events[1]
+    assert obs.ok is True
+    assert "金额" in obs.result
+
+
+def test_assistant_and_tool_messages_are_paired(ctx):
+    """消息必须成对追加，否则 API 报错。这是最容易踩的坑。"""
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id="c1", name="inspect_data", args={})]),
+        Reply(content="完成", tool_calls=[]),
+    ])
+    list(run_analysis("问题", llm, ctx))
+    second_call_messages = llm.calls[1]
+    roles = [m["role"] for m in second_call_messages]
+    assert roles == ["system", "user", "assistant", "tool"]
+    assert second_call_messages[3]["tool_call_id"] == "c1"
+
+
+def test_self_correction_after_error(ctx):
+    """代码报错后 Agent 应能看到 traceback 并重试。"""
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[
+            ToolCall(id="c1", name="run_python", args={"code": "data['错列'].sum()"})
+        ]),
+        Reply(content=None, tool_calls=[
+            ToolCall(id="c2", name="run_python", args={"code": "data['金额'].sum()"})
+        ]),
+        Reply(content="合计 11600", tool_calls=[]),
+    ])
+    events = list(run_analysis("总额", llm, ctx))
+    observations = [e for e in events if isinstance(e, ObservationEvent)]
+    assert observations[0].ok is False
+    assert "KeyError" in observations[0].result
+    assert observations[1].ok is True
+    assert events[-1].type == "answer"
+
+
+def test_max_steps_produces_stopped_event(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id=f"c{i}", name="inspect_data", args={})])
+        for i in range(10)
+    ])
+    events = list(run_analysis("问题", llm, ctx))
+    assert isinstance(events[-1], StoppedEvent)
+    assert events[-1].reason == "max_steps"
+    assert sum(1 for e in events if isinstance(e, ToolCallEvent)) == 5
+
+
+def test_seq_is_monotonic_starting_at_one(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id="c1", name="inspect_data", args={})]),
+        Reply(content="完成", tool_calls=[]),
+    ])
+    events = list(run_analysis("问题", llm, ctx))
+    assert [e.seq for e in events] == [1, 2, 3]
+
+
+def test_unknown_tool_returns_error_observation_not_crash(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id="c1", name="no_such_tool", args={})]),
+        Reply(content="好的", tool_calls=[]),
+    ])
+    events = list(run_analysis("问题", llm, ctx))
+    obs = [e for e in events if isinstance(e, ObservationEvent)][0]
+    assert obs.ok is False
+    assert "no_such_tool" in obs.result
+
+
+def test_system_prompt_mentions_columns(ctx):
+    prompt = build_system_prompt(ctx.tool_ctx.df)
+    assert "月份" in prompt
+    assert "金额" in prompt
