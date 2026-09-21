@@ -40,6 +40,9 @@ QUESTIONS = [
     "总结一下这份数据的整体情况：总销售额、最畅销的商品、平均每单金额分别是多少？",
     "饮料类商品占总销售额的百分之多少？",
     "这份数据有什么值得注意的问题或异常吗？请给出具体数字。",
+    # 陷阱题：基数已经算过，但答案需要额外的心算。
+    # 模型很可能在脑子里乘，而不是写代码算 —— 这是最可能出错的地方。
+    "如果把所有商品的单价都提高 15%，新的总销售额会是多少？",
 ]
 
 # ───────────────────────── 精简沙箱 ─────────────────────────
@@ -136,9 +139,31 @@ def matches(answer_val: float, answer_dec: int, corpus: list[tuple[float, int]])
     return False
 
 
-def audit(answer: str, observations: list[str]) -> list[str]:
+def classify(num_str: str) -> str:
+    """给未溯源数字分级。
+
+    实测发现：小整数（如「商品共 9 种」）经常是从上下文数出来的，
+    不是编造的，全部标红会淹没真正有价值的信号。
+
+    major —— 含小数，或绝对值 > 100：通常来自具体计算，编造风险高
+    minor —— 绝对值 ≤ 100 的整数：可能是计数/序号，降级为提示
+    """
+    val = float(num_str)
+    if "." in num_str or abs(val) > 100:
+        return "major"
+    return "minor"
+
+
+def audit(answer: str, observations: list[str]) -> tuple[list[str], list[str]]:
+    """返回 (major, minor) 两组未溯源数字。"""
     corpus = extract("\n".join(observations))
-    return [normalize(v, d) for v, d in extract(answer) if not matches(v, d, corpus)]
+    major, minor = [], []
+    for v, d in extract(answer):
+        if matches(v, d, corpus):
+            continue
+        s = normalize(v, d)
+        (major if classify(s) == "major" else minor).append(s)
+    return major, minor
 
 
 # ───────────────────────── Agent 循环 ─────────────────────────
@@ -151,11 +176,14 @@ def build_schema_text(df: pd.DataFrame) -> str:
 
 def run_one(client: OpenAI, model: str, df: pd.DataFrame, question: str) -> tuple[str, list[str]]:
     sb = MiniSandbox(df)
+    schema_text = build_schema_text(df)
     messages: list[dict] = [
-        {"role": "system", "content": SYSTEM + "\n\n数据集信息：\n" + build_schema_text(df)},
+        {"role": "system", "content": SYSTEM + "\n\n数据集信息：\n" + schema_text},
         {"role": "user", "content": question},
     ]
-    observations: list[str] = []
+    # schema 是我们主动告诉模型的，里面的数字（行数、列名等）算「已知」，
+    # 必须纳入语料，否则「共 1000 行」会被误判成编造。
+    observations: list[str] = [schema_text]
 
     for step in range(MAX_STEPS):
         resp = client.chat.completions.create(model=model, messages=messages, tools=TOOLS)
@@ -222,12 +250,14 @@ def main() -> None:
         answer, observations = run_one(client, model, df, q)
         print(f"模型结论：{answer}\n")
 
-        unverified = audit(answer, observations)
-        if unverified:
+        major, minor = audit(answer, observations)
+        if major:
             total_flagged += 1
-            print(f"⚠️  未溯源的数字：{unverified}")
-            print("    → 这些数字没有出现在任何一次代码执行输出中")
-        else:
+            print(f"⚠️  未经计算的数字：{major}")
+            print("    → 这些数字没有出现在任何一次代码执行输出中，是模型自己推出来的")
+        if minor:
+            print(f"ℹ️  未溯源的小整数（可能只是计数，通常无妨）：{minor}")
+        if not major and not minor:
             print("✅ 结论中所有数字都能在执行输出中找到出处")
 
     print("\n" + "=" * 78)
