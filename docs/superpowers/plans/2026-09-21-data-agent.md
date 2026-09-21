@@ -725,6 +725,14 @@ git commit -m "feat: teaching-grade code sandbox with variable persistence"
   - `InspectDataTool()`, `RunPythonTool()`
   - `TOOLS: dict[str, Tool]` 与 `TOOL_SCHEMAS: list[dict]`（OpenAI 格式）
 
+> **⚠️ 这里是刻意的最简形态。**
+> 工具是**进程内的硬编码字典**——这是为了让你先看清"工具调用"的本质，不引入任何额外概念。
+>
+> 行业标准做法是 **MCP（Model Context Protocol）**，把工具放到独立进程、用协议暴露。
+> **第 13 天的 Task 16 会把这一层换成 MCP**，届时你会亲手体会"MCP 到底解决了什么"。
+>
+> 别在这里提前抽象。**先懂本质，再对齐标准。**
+
 - [ ] **Step 1: 写失败测试**
 
 `backend/tests/test_tools.py`:
@@ -2912,17 +2920,535 @@ git commit -m "docs: README, architecture notes and one-click start script"
 
 ---
 
-## 完成后（可选）
+## 完成后（可选，第 13 天）
 
-### Task 16（加分）: LangGraph 重写
+> **前提：第 10 天 MVP 已通过。进度落后时按 16 → 17 的顺序砍。**
+>
+> **优先级：Task 16 (MCP) 高于 Task 17 (LangGraph)。**
+> 理由：MCP 是**行业标准协议**（10 个主流框架中 8 个原生支持，2026 年 9 月官方 SDK 月下载近 5 亿次），
+> 而本项目的工具层目前是自造的硬编码字典——**这是与行业最大的缺口**。
 
-**前提：第 10 天 MVP 已通过。进度落后时跳过。**
+### Task 16（加分·优先）: 工具层升级为 MCP
+
+**Files:**
+- Create: `backend/mcp_server.py`, `backend/mcp_client.py`, `backend/tool_provider.py`
+- Modify: `backend/agent.py`（增加 provider 参数，默认行为不变）, `backend/requirements.txt`, `README.md`
+- Test: `backend/tests/test_tool_provider.py`, `backend/tests/test_mcp_roundtrip.py`
+
+**Interfaces:**
+- Consumes: `backend.sandbox.{Sandbox, Observation}`, `backend.tools.{TOOLS, TOOL_SCHEMAS}`
+- Produces:
+  - `ToolProvider` Protocol：`schemas() -> list[dict]`、`call(name: str, args: dict) -> Observation`
+  - `LocalToolProvider()`（包装现有 `TOOLS`，行为不变）
+  - `MCPToolClient(command, args, env)`：`start()`、`list_tool_schemas()`、`call_tool(name, args)`、`close()`
+  - `MCPToolProvider(client)`（实现 `ToolProvider`）
+  - `run_analysis(question, llm, ctx, provider=None)` —— `provider=None` 时用 `LocalToolProvider()`
+
+> **这一步的价值不在"多一个工具"，而在于你会亲手体会：**
+> 1. **工具从进程内搬到独立进程**，Agent 不再持有数据
+> 2. **schema 即契约** —— MCP 客户端不会替你校验参数，描述质量直接决定模型决策准确率
+> 3. **一次行为保持的重构** —— 全部旧测试必须保持绿，这是重构是否成功的唯一判据
+
+- [ ] **Step 1: 安装 MCP SDK**
+
+Run: `.venv/Scripts/python.exe -m pip install "mcp>=1.9"`
+然后把它加进 `backend/requirements.txt`：
+```
+mcp>=1.9
+```
+
+- [ ] **Step 2: 写失败测试（Provider 抽象）**
+
+`backend/tests/test_tool_provider.py`:
+```python
+import pandas as pd
+import pytest
+
+from backend.sandbox import Sandbox
+from backend.tool_provider import LocalToolProvider
+from backend.tools import ToolContext
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    df = pd.DataFrame({"月份": [1, 2], "金额": [10, 20]})
+    return ToolContext(df=df, sandbox=Sandbox(df=df, chart_dir=tmp_path))
+
+
+def test_local_provider_exposes_both_schemas():
+    names = {s["function"]["name"] for s in LocalToolProvider().schemas()}
+    assert names == {"inspect_data", "run_python"}
+
+
+def test_local_provider_calls_tool(ctx):
+    obs = LocalToolProvider().call("inspect_data", {}, ctx)
+    assert obs.ok
+    assert "金额" in obs.result
+
+
+def test_local_provider_unknown_tool_returns_error(ctx):
+    obs = LocalToolProvider().call("nope", {}, ctx)
+    assert obs.ok is False
+    assert "nope" in obs.result
+```
+
+- [ ] **Step 3: 运行确认失败**
+
+Run: `.venv/Scripts/python.exe -m pytest backend/tests/test_tool_provider.py -q`
+Expected: FAIL — `ModuleNotFoundError: No module named 'backend.tool_provider'`
+
+- [ ] **Step 4: 实现 `backend/tool_provider.py`**
+
+```python
+"""工具来源的抽象。
+
+LocalToolProvider —— 进程内硬编码工具（第 3-12 天使用的形态）
+MCPToolProvider   —— 通过 MCP 协议调用独立进程中的工具（行业标准形态，见 Task 16）
+"""
+from __future__ import annotations
+
+from typing import Protocol
+
+from backend.sandbox import Observation
+from backend.tools import TOOLS, TOOL_SCHEMAS, ToolContext
+
+
+class ToolProvider(Protocol):
+    def schemas(self) -> list[dict]: ...
+    def call(self, name: str, args: dict, ctx: ToolContext | None = None) -> Observation: ...
+
+
+class LocalToolProvider:
+    """进程内工具。行为与原 TOOLS 字典完全一致。"""
+
+    def schemas(self) -> list[dict]:
+        return TOOL_SCHEMAS
+
+    def call(self, name: str, args: dict, ctx: ToolContext | None = None) -> Observation:
+        tool = TOOLS.get(name)
+        if tool is None:
+            return Observation(ok=False, result=f"错误：不存在名为 '{name}' 的工具")
+        assert ctx is not None, "LocalToolProvider 需要 ToolContext"
+        return tool.run(args, ctx)
+```
+
+- [ ] **Step 5: 运行确认通过**
+
+Run: `.venv/Scripts/python.exe -m pytest backend/tests/test_tool_provider.py -q`
+Expected: `3 passed`
+
+- [ ] **Step 6: 重构 `run_analysis` 接受 provider（行为必须不变）**
+
+在 `backend/agent.py` 中修改函数签名与工具调用处：
+
+```python
+from backend.tool_provider import LocalToolProvider
+
+def run_analysis(
+    question: str,
+    llm: LLM | FakeLLM,
+    ctx: RunContext,
+    provider=None,
+) -> Iterator[Event]:
+    provider = provider or LocalToolProvider()
+    schemas = provider.schemas()
+
+    messages: list[dict] = [
+        {"role": "system", "content": build_system_prompt(ctx.tool_ctx.df)},
+        {"role": "user", "content": question},
+    ]
+
+    for _ in range(ctx.max_steps):
+        reply: Reply = llm.chat(messages, tools=schemas)
+
+        if not reply.tool_calls:
+            if reply.content:
+                yield _make_event(AnswerEvent, ctx, text=reply.content)
+            return
+
+        if reply.content:
+            yield _make_event(ThinkEvent, ctx, text=reply.content)
+
+        messages.append(to_assistant_message(reply))
+
+        for call in reply.tool_calls:
+            yield _make_event(ToolCallEvent, ctx, tool=call.name, args=call.args)
+            try:
+                obs = provider.call(call.name, call.args, ctx.tool_ctx)
+            except Exception as exc:  # 兜底
+                obs = None
+                result_text = f"工具内部异常：{exc!r}"
+                ok, chart_id = False, None
+            else:
+                result_text = obs.result or "(无输出)"
+                ok, chart_id = obs.ok, obs.chart_id
+
+            result_text = result_text[:MAX_OUTPUT_CHARS]
+            yield _make_event(
+                ObservationEvent, ctx, ok=ok, result=result_text, chart_id=chart_id
+            )
+            messages.append(to_tool_message(call.id, result_text))
+
+    yield _make_event(StoppedEvent, ctx, reason="max_steps")
+```
+
+- [ ] **Step 7: 全量回归 —— 重构成功的唯一判据**
+
+Run: `.venv/Scripts/python.exe -m pytest backend/tests -q`
+Expected: **全部通过，一个不少。** 若有失败，说明重构改动了行为，回退检查。
+
+> **这一步是本次任务最重要的学习点**：改结构不改行为，靠测试网兜住。
+
+- [ ] **Step 8: Commit 重构**
+
+```bash
+git add backend/tool_provider.py backend/agent.py backend/tests/test_tool_provider.py
+git commit -m "refactor: extract ToolProvider abstraction (behavior unchanged)"
+```
+
+- [ ] **Step 9: 写 MCP server**
+
+`backend/mcp_server.py`:
+```python
+"""把数据工具暴露为 MCP server（stdio 传输）。
+
+数据与沙箱住在**这个进程**里，Agent 进程不再持有数据。
+启动时通过环境变量 SCOUT_DATASET_PATH 指定数据文件。
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import pandas as pd
+from mcp.server.fastmcp import FastMCP
+
+from backend.config import CHART_DIR, load_dotenv
+from backend.data_service import load_dataframe
+from backend.sandbox import MAX_OUTPUT_CHARS, Sandbox
+
+load_dotenv()
+
+mcp = FastMCP("scout-data-tools")
+
+_df = load_dataframe(os.environ["SCOUT_DATASET_PATH"])
+_sandbox = Sandbox(df=_df, chart_dir=CHART_DIR)
+
+
+def _payload(ok: bool, output: str, chart_id: str | None = None) -> str:
+    return json.dumps(
+        {"ok": ok, "output": output[:MAX_OUTPUT_CHARS], "chart_id": chart_id},
+        ensure_ascii=False,
+    )
+
+
+@mcp.tool()
+def inspect_data() -> str:
+    """查看当前数据集的结构：列名、数据类型、行数、缺失值数量，以及前 5 行样本。
+    在不确定数据长什么样时先调用它。"""
+    lines = [f"行数：{len(_df)}", f"列数：{len(_df.columns)}", "", "列信息："]
+    for col in _df.columns:
+        lines.append(f"  - {col} | 类型 {_df[col].dtype} | 缺失 {int(_df[col].isna().sum())}")
+    lines += ["", "前 5 行：", _df.head(5).to_string()]
+    return _payload(True, "\n".join(lines))
+
+
+@mcp.tool()
+def run_python(code: str) -> str:
+    """在沙箱中执行 Python 代码并返回输出。
+    数据集已预置为变量 data（也可用 df），pandas 为 pd，numpy 为 np。
+    变量在多次调用之间会保留，可以分步计算。
+    要看结果请用 print()，或把表达式写在最后一行。
+    画图请先 import matplotlib.pyplot as plt，绘图后调用 save_chart()。"""
+    obs = _sandbox.run(code)
+    return _payload(obs.ok, obs.result, obs.chart_id)
+
+
+if __name__ == "__main__":
+    mcp.run()
+```
+
+- [ ] **Step 10: 手工验证 MCP server 能独立启动**
+
+Run:
+```bash
+SCOUT_DATASET_PATH=data/sample_sales.csv .venv/Scripts/python.exe -m backend.mcp_server
+```
+Expected: 进程启动并等待 stdio 输入（不报错即成功）。Ctrl+C 退出。
+
+- [ ] **Step 11: 写 MCP 客户端（同步桥）**
+
+`backend/mcp_client.py`:
+```python
+"""同步 MCP 客户端。
+
+MCP SDK 是异步的，而 Agent 主循环是同步生成器。
+这里在后台线程跑一个事件循环，对外暴露同步的 list_tool_schemas / call_tool。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from contextlib import AsyncExitStack
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from backend.sandbox import Observation
+
+
+class MCPToolClient:
+    def __init__(self, command: str, args: list[str], env: dict | None = None) -> None:
+        self._params = StdioServerParameters(command=command, args=args, env=env)
+        self._loop = asyncio.new_event_loop()
+        self._ready = threading.Event()
+        self._stop = threading.Event()
+        self._session: ClientSession | None = None
+        self._tools: list[dict] = []
+        self._thread = threading.Thread(target=self._bootstrap, daemon=True)
+
+    def start(self) -> "MCPToolClient":
+        self._thread.start()
+        if not self._ready.wait(timeout=30):
+            raise RuntimeError("MCP server 启动超时（30 秒）")
+        return self
+
+    def _bootstrap(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        self._loop.run_until_complete(self._serve())
+
+    async def _serve(self) -> None:
+        async with AsyncExitStack() as stack:
+            read, write = await stack.enter_async_context(stdio_client(self._params))
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+            self._session = session
+
+            listed = await session.list_tools()
+            self._tools = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description or "",
+                        "parameters": t.inputSchema,
+                    },
+                }
+                for t in listed.tools
+            ]
+            self._ready.set()
+
+            while not self._stop.is_set():
+                await asyncio.sleep(0.2)
+
+    def list_tool_schemas(self) -> list[dict]:
+        return self._tools
+
+    def call_tool(self, name: str, args: dict) -> Observation:
+        if self._session is None:
+            return Observation(ok=False, result="MCP 会话未就绪")
+        future = asyncio.run_coroutine_threadsafe(
+            self._session.call_tool(name, args), self._loop
+        )
+        try:
+            result = future.result(timeout=180)
+        except Exception as exc:
+            return Observation(ok=False, result=f"MCP 调用失败：{exc!r}")
+
+        text = "\n".join(
+            c.text for c in result.content if getattr(c, "type", None) == "text"
+        )
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            return Observation(ok=False, result=f"工具返回非法 JSON：{text[:200]}")
+        return Observation(
+            ok=bool(payload.get("ok")),
+            result=str(payload.get("output", "")),
+            chart_id=payload.get("chart_id"),
+        )
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+```
+
+- [ ] **Step 12: 写 MCPToolProvider 与端到端测试**
+
+在 `backend/tool_provider.py` 末尾追加：
+
+```python
+class MCPToolProvider:
+    """通过 MCP 协议调用独立进程中的工具。"""
+
+    def __init__(self, client) -> None:  # client: MCPToolClient
+        self.client = client
+        self._schemas: list[dict] | None = None
+
+    def schemas(self) -> list[dict]:
+        if self._schemas is None:
+            self._schemas = self.client.list_tool_schemas()
+        return self._schemas
+
+    def call(self, name: str, args: dict, ctx=None) -> Observation:
+        if name not in {s["function"]["name"] for s in self.schemas()}:
+            return Observation(ok=False, result=f"错误：不存在名为 '{name}' 的工具")
+        return self.client.call_tool(name, args)
+```
+
+`backend/tests/test_mcp_roundtrip.py`:
+```python
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from backend.mcp_client import MCPToolClient
+from backend.tool_provider import MCPToolProvider
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def provider(tmp_path):
+    csv = tmp_path / "t.csv"
+    pd.DataFrame({"月份": [1, 2, 3], "金额": [10, 20, 30]}).to_csv(csv, index=False)
+
+    env = {**os.environ, "SCOUT_DATASET_PATH": str(csv), "CHART_DIR": str(tmp_path / "charts")}
+    client = MCPToolClient(
+        command=sys.executable, args=["-m", "backend.mcp_server"],
+        env=env,
+    ).start()
+    yield MCPToolProvider(client)
+    client.close()
+
+
+def test_mcp_exposes_two_tools(provider):
+    names = {s["function"]["name"] for s in provider.schemas()}
+    assert names == {"inspect_data", "run_python"}
+
+
+def test_mcp_inspect_data(provider):
+    obs = provider.call("inspect_data", {})
+    assert obs.ok
+    assert "金额" in obs.result
+
+
+def test_mcp_run_python_with_variable_persistence(provider):
+    provider.call("run_python", {"code": "x = 100"})
+    obs = provider.call("run_python", {"code": "x * 2"})
+    assert obs.ok
+    assert "200" in obs.result
+
+
+def test_mcp_unknown_tool(provider):
+    obs = provider.call("nope", {})
+    assert obs.ok is False
+```
+
+> **注意 `test_mcp_run_python_with_variable_persistence`**：变量持久化在**跨进程**的情况下依然成立，
+> 因为沙箱活在 MCP server 进程里，那个进程在整个会话期间不退出。
+
+- [ ] **Step 13: 运行 MCP 测试**
+
+Run: `.venv/Scripts/python.exe -m pytest backend/tests/test_mcp_roundtrip.py -q`
+Expected: `4 passed`
+
+若超时，检查 `SCOUT_DATASET_PATH` 是否传入了 env。
+
+- [ ] **Step 14: 让 server.py 走 MCP**
+
+在 `backend/server.py` 的 `_run_agent` 中，把 provider 换掉：
+
+```python
+import os, sys
+from backend.mcp_client import MCPToolClient
+from backend.tool_provider import MCPToolProvider
+
+def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
+    store = get_store()
+    ds = store.get_dataset(dataset_id)
+    if ds is None:
+        return
+    df = load_dataframe(ds["storage_path"])
+    ctx = RunContext(
+        session_id=session_id,
+        tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, CHART_DIR)),
+        max_steps=MAX_STEPS,
+    )
+
+    client = MCPToolClient(
+        command=sys.executable,
+        args=["-m", "backend.mcp_server"],
+        env={**os.environ, "SCOUT_DATASET_PATH": ds["storage_path"], "CHART_DIR": str(CHART_DIR)},
+    ).start()
+    try:
+        for event in run_analysis(question, LLM(), ctx, provider=MCPToolProvider(client)):
+            ...  # 原有事件处理逻辑不变
+    finally:
+        client.close()
+```
+
+- [ ] **Step 15: 手工验证端到端**
+
+前置：后端 `uvicorn backend.server:app --port 8000`，前端 `npm run dev`。
+
+上传 `data/sample_sales.csv`，提问「哪个月卖得最好？」。
+Expected: **界面表现与之前完全一致**，但工具实际跑在独立进程里。
+用任务管理器可以看到多了一个 `python -m backend.mcp_server` 进程。
+
+- [ ] **Step 16: 在 README 补一节**
+
+在 `README.md` 的「架构」之前插入：
+
+```markdown
+## 为什么先硬编码工具，再上 MCP
+
+工具层做了两遍，是刻意的：
+
+| 阶段 | 形态 | 目的 |
+|---|---|---|
+| 第 3-12 天 | 进程内硬编码字典 | 看清「工具调用」的本质，不引入额外概念 |
+| 第 13 天 | **MCP server（独立进程 + 协议）** | 对齐行业标准 |
+
+MCP 在 2026 年已是 Agent-to-Tool 层的事实标准：10 个主流框架中 8 个原生支持，
+官方 SDK 月下载接近 5 亿次，2025 年 12 月加入 Linux 基金会。
+
+**两遍都做过之后，我能回答一个只调框架的人答不出的问题：MCP 到底解决了什么？**
+
+答案有三层：
+1. **数据与编排分离** —— 工具（连同数据）住在独立进程，Agent 只负责编排
+2. **schema 即契约** —— 客户端不替你校验参数，工具描述质量直接决定模型决策准确率
+   （有实践报告从 60% 提升到 95%）
+3. **集成成本** —— 行业调研显示 Agent 落地第一大障碍不是模型，而是「与现有系统集成」（46%）。
+   MCP 正是针对这一层。
+```
+
+- [ ] **Step 17: 全量回归 + Commit**
+
+Run: `.venv/Scripts/python.exe -m pytest backend/tests -q`
+Expected: 全部通过
+
+```bash
+git add -A
+git commit -m "feat: expose tools over MCP protocol"
+```
+
+---
+
+### Task 17（加分·次优先）: LangGraph 重写
+
+**前提：Task 16 已完成，且仍有时间。**
 
 **Files:**
 - Create: `backend/agent_langgraph.py`
 - Test: `backend/tests/test_agent_langgraph.py`
 
-用 LangGraph 的 `StateGraph` + `ToolNode` 重写 `run_analysis`，**保持相同的事件序列输出**，使 `test_agent.py` 的断言可复用。
+用 LangGraph 的 `StateGraph` + `ToolNode` 重写 `run_analysis`，**保持相同的事件序列输出**，
+使 `test_agent.py` 的断言可直接复用（只需换个 import）。
 
 完成后在 README 与报告中对比：
 - 手写版多少行、框架版多少行
@@ -2954,7 +3480,18 @@ git commit -m "docs: README, architecture notes and one-click start script"
 | §9 测试（含 FakeLLM）| T3 · T6 |
 | §2 对比实验 | T14 |
 | §11.3 扩展方向 5（tracing）| 未排入，属可选 |
-| §10.2 LangGraph 重写 | T16（可选）|
+| §10.2 MCP 升级 | T16（可选·优先）|
+| §10.2 LangGraph 重写 | T17（可选·次优先）|
+
+**行业对齐检查**（2026 年数据）：
+
+| 行业事实 | 本项目对应 |
+|---|---|
+| 数据分析是三大落地方向之一，业务影响力第一（60%）| 场景选择 ✓ |
+| tool calling 循环是所有生产 Agent 的共同地基 | T6 核心循环 ✓ |
+| MCP 已成 Agent-to-Tool 事实标准（8/10 框架原生支持）| **T16 补齐** ✓ |
+| 落地第一大障碍是「与现有系统集成」（46%）| T16 的 provider 抽象 + MCP ✓ |
+| RAG 常用但本项目场景非刚需 | 明确不做，答辩时说明理由 ✓ |
 
 **占位符扫描**：无 TBD / TODO / "稍后补充"。所有代码步骤均含可运行代码。
 
