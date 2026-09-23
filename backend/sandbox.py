@@ -61,34 +61,64 @@ class Observation:
 
 
 def _safe_import(name, *args, **kwargs):
-    """白名单导入。沙箱代码里的 import 都走这里。"""
-    root = name.split(".")[0]
+    """白名单导入。沙箱代码里写的 import 都会走到这里。
+
+    **原理**：Python 里 `import os` 这句话，背后其实是在调用一个叫
+    `__import__` 的内置函数。我们可以把它换成自己的版本 ——
+    这样代码里的 import 就会经过我们的检查。
+
+    没有这一层，模型写一句 `import os; os.system('...')` 就危险了。
+    """
+    root = name.split(".")[0]      # "os.path" → "os"，只看最外层包名
     if root not in ALLOWED_IMPORTS:
         raise ImportError(f"import '{name}' is not allowed in this sandbox")
-    return builtins.__import__(name, *args, **kwargs)
+    return builtins.__import__(name, *args, **kwargs)   # 放行，走原版
 
 
 def _build_safe_builtins() -> dict:
+    """造一个"过滤过的内置函数表"，塞进沙箱的 globals。
+
+    **原理**：Python 执行代码时，找 `print`、`open`、`len` 这些内置函数，
+    是从当前作用域的 `__builtins__` 里找的。
+
+    所以只要我们在 globals 里放一个**过滤过的版本**，
+    代码就找不到 `open`、`eval` 这些危险函数了 —— 写 `open(...)` 会直接
+    报 `NameError: name 'open' is not defined`。
+
+    这是"屏蔽"而不是"拦截"：给它一个不完整的世界。
+    """
+    # 字典推导式：遍历 builtins 里所有名字，把黑名单里的剔掉
     safe = {k: v for k, v in vars(builtins).items() if k not in _BLOCKED_BUILTINS}
+    # 单独把导入函数换成白名单版本（上面那个）
     safe["__import__"] = _safe_import
     return safe
 
 
 class Sandbox:
-    """持有数据的执行环境。同一个实例的多次 run() 共享变量。"""
+    """持有数据的执行环境。同一个实例的多次 run() 共享变量。
+
+    ⚠️ 关键设计：`self.globals` 是**存在对象上**的，不是每次 run 时新建的。
+    这就是"变量跨调用保留"的实现方式 —— 模型第一步算出的中间结果，
+    第二步还能用。没有这一条，Agent 就没法分步计算。
+    """
 
     def __init__(self, df: pd.DataFrame, chart_dir: str | Path) -> None:
         self.chart_dir = Path(chart_dir)
         self.chart_dir.mkdir(parents=True, exist_ok=True)
+        # 每次 run 都要换新的，用来接住这次执行的 print 输出
         self._stdout = io.StringIO()
         self._chart_id: str | None = None
+
+        # 这个字典 = "模型写的代码所看到的世界"。
+        # 里面有什么名字，代码里就能直接用；没有的，写了就是 NameError。
+        # 这也是为什么 tools.py 的 description 必须告诉模型这些名字叫什么。
         self.globals: dict = {
-            "__builtins__": _build_safe_builtins(),
+            "__builtins__": _build_safe_builtins(),   # ← 过滤过的内置函数
             "pd": pd,
             "np": np,
             "data": df,
             "df": df,          # 两个名字都提供，模型爱用哪个都行
-            "save_chart": self.save_chart,
+            "save_chart": self.save_chart,            # ← 出图入口
         }
 
     # ── 出图：唯一被认可的文件写入路径 ──────────────────────
@@ -105,24 +135,48 @@ class Sandbox:
 
     # ── 执行 ────────────────────────────────────────────────
     def run(self, code: str) -> Observation:
+        """执行一次代码。**永不抛异常**——出错也返回 Observation(ok=False)。"""
+        # 每次执行前清空，否则会把上一次的输出和图表混进来
         self._stdout = io.StringIO()
         self._chart_id = None
+
         try:
+            # redirect_stdout 把 print 的输出"改道"到我们自己的缓冲区，
+            # 这样就能把它抓下来当返回值，而不是打到服务器日志里
             with contextlib.redirect_stdout(self._stdout):
                 self._exec(code)
         except Exception:
-            # 完整 traceback —— 模型靠它定位问题，不能只回一句"失败了"
+            # ⚠️ 完整 traceback，不能只回一句"执行失败"。
+            # 模型要靠错误信息（哪一行、什么类型、什么消息）来定位并修正代码。
+            # 截断掉就没法自我纠错了 —— 这是本项目的核心能力，不能省。
             return Observation(ok=False, result=self._truncate(traceback.format_exc()))
+
         return Observation(
             ok=True,
-            result=self._truncate(self._stdout.getvalue()),
-            chart_id=self._chart_id,
+            result=self._truncate(self._stdout.getvalue()),   # 抓到的 print 输出
+            chart_id=self._chart_id,                          # 如果这轮出图了
         )
 
     def _exec(self, code: str) -> None:
-        tree = ast.parse(code, mode="exec")
+        """执行代码，并把"最后一条表达式"的值也捕获下来。
+
+        为什么不直接 exec(code)？
+
+        因为 exec 永远返回 None —— 它只执行，不接结果。
+        模型很自然会写这种代码：
+
+            data.groupby('月份')['金额'].sum()
+
+        用 exec 跑，它算完了，但结果被丢掉了。模型看不到输出，
+        会以为失败了，然后反复重试，白烧 token。
+
+        所以要把代码拆开：最后一条如果是"表达式"，单独用 eval 求值接住。
+        """
+        tree = ast.parse(code, mode="exec")   # 代码文本 → 结构化的语法树
         if not tree.body:
             return
+
+        # 星号解包：前面所有语句进 body，最后一条进 last
         *body, last = tree.body
 
         if body:
@@ -132,17 +186,19 @@ class Sandbox:
             )
 
         if isinstance(last, ast.Expr):
-            # exec 丢弃表达式值，这里单独 eval 取回
+            # 是表达式 → 用 eval 才能拿到返回值（exec 拿不到）
             value = eval(
                 compile(ast.Expression(body=last.value), "<agent>", "eval"),
                 self.globals,
             )
             if value is not None:
-                # numpy 标量的 repr 是 np.int64(11600)，转成原生类型更好读
+                # numpy 标量的 repr 长这样：np.int64(11600)
+                # 转成 Python 原生类型再打印，模型看到的才是干净的 11600
                 if isinstance(value, np.generic):
                     value = value.item()
                 print(repr(value), file=self._stdout)
         else:
+            # 不是表达式（是赋值、循环、import 等语句）→ 只能 exec
             exec(
                 compile(ast.Module(body=[last], type_ignores=[]), "<agent>", "exec"),
                 self.globals,

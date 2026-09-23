@@ -17,7 +17,10 @@ import os
 from dataclasses import dataclass, field
 
 # ══════════════════════════════════════════════════════════════
-# 第 ① 步：两个数据类  —— ✅ 已完成，不用动
+# 为什么自己定义这两个类，而不直接用 SDK 返回的对象？
+#   因为 SDK 返回的是一坨复杂对象（resp.choices[0].message.tool_calls[0]...）。
+#   如果业务代码到处写这个：① 换 SDK 时全要改；② 想写测试时造不出这种对象。
+#   转成自己的简单类型后，两个问题都没了。
 # ══════════════════════════════════════════════════════════════
 
 
@@ -42,7 +45,10 @@ class Reply:
 
 
 # ══════════════════════════════════════════════════════════════
-# 第 ② 步：FakeLLM  —— ✅ 已完成，3 个测试已绿
+# 测试替身。
+#
+# 为什么需要它？Agent 主循环要测试，但每跑一次就调一次真 API——又贵又慢、
+# 依赖网络，而且模型非确定性，同样输入返回不一样，根本没法断言。
 #
 # 它之所以能替换掉真的 LLM，是因为**两者接口完全一样**。
 # 这就是「面向接口编程」—— Agent 主循环不关心拿到的是真货还是替身。
@@ -64,9 +70,9 @@ class FakeLLM:
 
 
 # ══════════════════════════════════════════════════════════════
-# 第 ③ 步：LLM —— 真调用
-#
-# 只有 **两处 ▼** 需要你填（第 1 步和第 3 步），其余都已写好。
+# 真客户端。chat() 的核心工作是**做翻译**：
+#   输入：OpenAI 格式的 messages（list[dict]）
+#   输出：我们自己的 Reply（里面是 ToolCall 对象）
 # ══════════════════════════════════════════════════════════════
 
 
@@ -81,7 +87,6 @@ class LLM:
     ) -> None:
         from openai import OpenAI
 
-        # ✅ 已完成
         self.model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
         self.client = OpenAI(
             api_key=api_key or os.environ["DEEPSEEK_API_KEY"],
@@ -108,31 +113,25 @@ class LLM:
         if tools is not None:
             kwargs["tools"] = tools
 
-        # ✅ 已完成：**kwargs 把字典拆成关键字参数
+        # **kwargs 把字典拆成关键字参数
         #    create(**{"model": x, "messages": y}) 等价于 create(model=x, messages=y)
         resp = self.client.chat.completions.create(**kwargs)
 
-        # ─────────────────────────────────────────────────────
-        # 第 2 步：累加 token  —— ✅ 已完成，不用动
-        #   项目要做成本控制，每次调用都记账。
-        # ─────────────────────────────────────────────────────
+        # 记账。项目要控制成本，每次调用都累计 token。
         if resp.usage:
             self.tokens_in += resp.usage.prompt_tokens
             self.tokens_out += resp.usage.completion_tokens
 
         # ─────────────────────────────────────────────────────
-        # 第 3 步 ▼：把 SDK 的返回，转成我们自己的 Reply
-        #
-        #   这是这个文件存在的全部理由：让 Agent 内核不依赖 OpenAI SDK 的对象结构。
+        # 把 SDK 的返回，转成我们自己的 Reply。
         #
         #   SDK 给的形式：  tc.id / tc.function.name / tc.function.arguments
         #   我们要的形式：  ToolCall(id=..., name=..., args=...)
         #
-        #   三个坑：
-        #     ⚠️ msg.tool_calls 可能是 None（模型这次没调工具）
-        #        → 想想怎么让它安全地变成空列表（提示：`or []`）
-        #     ⚠️ tc.function.arguments 是 JSON **字符串**，要 json.loads 才变 dict
-        #     ⚠️ 用列表推导式，一行就能写完
+        #   三个坑（下面那几行分别体现了）：
+        #     ⚠️ msg.tool_calls 可能是 None（模型这次没调工具）→ 用 `or []` 兜底
+        #     ⚠️ tc.function.arguments 是 JSON 字符串不是 dict → 要 json.loads
+        #     ⚠️ 要逐个转换 → 列表推导式
         # ─────────────────────────────────────────────────────
         msg = resp.choices[0].message
 
@@ -146,7 +145,6 @@ class LLM:
             for tc in (msg.tool_calls or [])                 # ← None 安全兜底
         ]
 
-        # ✅ 已完成
         return Reply(content=msg.content, tool_calls=calls)
 
 
@@ -163,7 +161,7 @@ class LLM:
 
 
 # ══════════════════════════════════════════════════════════════
-# 自测块  —— ✅ 已完成，不用动
+# 自测块。直接运行本文件时会执行，被 import 时不会。
 #
 # 这个写法值得记住：
 #   python backend/llm.py     → 会执行（走下面的自测）

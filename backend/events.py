@@ -1,6 +1,24 @@
-"""事件定义 —— Agent 内核与所有消费者之间唯一的契约。
+"""事件定义 —— Agent 内核与外界之间唯一的"语言"。
 
-内核产出事件流，CLI / Web(SSE) / 测试各自消费。改界面不会碰内核。
+**为什么要有这个文件？**
+
+Agent 内核会产生一串"事情"：我在想 → 我要调工具 → 工具返回了 → 我算完了。
+
+有三种消费方式：
+    · 命令行：想把它打印出来看
+    · 网页　：想把它实时推给浏览器
+    · 测试　：想断言"事件顺序对不对"
+
+如果内核直接 print，就只有命令行能用；
+如果内核直接往浏览器推送，内核就被绑死在网络上了。
+
+所以内核**只负责产出事件对象**，谁想怎么用是别人的事。
+这一层解耦是整个项目的架构核心。
+
+**为什么用 Pydantic 而不是普通 dataclass？**
+
+因为事件要序列化成 JSON 发给前端，Pydantic 自带校验和序列化，
+不用手写 to_dict()。而且字段类型写错了它会立刻报错。
 """
 from __future__ import annotations
 
@@ -12,46 +30,125 @@ from pydantic import BaseModel, Field
 
 
 class Event(BaseModel):
+    """所有事件的基类——公共字段相当于"信封上的信息"。
+
+    收件方靠这三个字段才能把一堆事件理清楚。
+    """
+
     seq: int
+    # 第几步。前端靠它：① 排序 ② 去重（断线重连会重复收到）
+    # ③ 断线后带 last-event-id 请求补发时，服务端靠它知道从哪继续
+
     session_id: str
+    # 属于哪次对话。一个人可能同时开好几个会话，不能混
+
     ts: datetime = Field(default_factory=datetime.now)
+    # 发生时刻。用 default_factory 而不是直接写 datetime.now()，
+    # 原因和可变默认值一样：直接写会在"类定义时"求值一次，所有事件就同一个时间了
+
     type: str
+    # 事件类型（"think" / "tool_call" / ...）。子类会把它收窄成固定值
 
     def to_sse(self) -> tuple[str, str]:
-        """返回 (事件名, JSON 数据)，供 SSE 推送。"""
+        """转成 SSE（Server-Sent Events）需要的 (事件名, JSON 数据) 格式。
+
+        SSE 是浏览器接收流式数据的方式——服务器可以持续往一个连接里推数据。
+        """
         return self.type, self.model_dump_json()
 
 
+# ══════════════════════════════════════════════════════════════
+# 五个子类。
+#
+# 为什么分这么细，而不是用一个 Event 加个 type 字段？
+#   → 因为字段不同。ToolCallEvent 有 tool/args，
+#     AnswerEvent 有 text，混在一起会有大量空字段。
+#   → 而且分开后，前端可以按类型决定怎么渲染。
+# ══════════════════════════════════════════════════════════════
+
+
 class ThinkEvent(Event):
+    """模型的"思考"——它说的话，但还不是最终结论。
+
+    这和 AnswerEvent 的区别很重要：
+      · ThinkEvent 是**过程**，前端显示成灰色的中间行
+      · AnswerEvent 是**结果**，前端显示成正式的结论气泡
+
+    很多时候模型在请求工具之前会先说一句"我需要先看看数据结构"，
+    那就是 ThinkEvent。
+    """
+
     type: Literal["think"] = "think"
     text: str
 
 
 class ToolCallEvent(Event):
+    """模型请求调用某个工具。
+
+    注意：这只是"请求"。真正执行工具的是我们的代码（见 agent.py），
+    模型自己没有执行能力——它只是告诉我们"我想调这个、参数是这些"。
+    """
+
     type: Literal["tool_call"] = "tool_call"
     tool: str
     args: dict
 
 
 class ObservationEvent(Event):
+    """工具执行的结果。
+
+    ⚠️ `ok` 这个字段是核心设计，不是装饰：
+
+    工具执行失败时（比如模型写的代码报错），我们**不抛异常、不中断循环**，
+    而是产出一条 ok=False 的事件。这样：
+      · 前端把它标红显示给用户看
+      · 模型把它读进上下文，看到错误信息后自己修正重试
+
+    **报错是一种正常的事件，不是异常。** 这正是 Agent 能自我纠错的前提。
+    """
+
     type: Literal["observation"] = "observation"
     ok: bool
     result: str
     chart_id: str | None = None
+    # 如果这次执行出了图，chart_id 指向后端存的那张图。
+    # 注意是**存路径/ID**，不是把图片塞进事件里（那会让事件大得没法传）
 
 
 class AnswerEvent(Event):
+    """模型的最终结论——这次分析的答案。
+
+    产出它就意味着：Agent 认为任务完成了，循环结束。
+    """
+
     type: Literal["answer"] = "answer"
     text: str
 
 
 class ErrorEvent(Event):
+    """系统级错误（不是工具报错，是系统本身出问题了）。
+
+    和 ObservationEvent(ok=False) 的区别：
+      · Observation 失败 = 模型写的代码有问题，模型自己能修
+      · ErrorEvent      = 我们的系统出问题了（API 挂了、解析崩了），模型修不了
+    """
+
     type: Literal["error"] = "error"
     scope: str
     message: str
     recoverable: bool = True
+    # True = 可以重试；False = 重试也没用，得人工介入
 
 
 class StoppedEvent(Event):
+    """循环被强制停止——因为触发了"保险丝"。
+
+    为什么必须有：
+      Agent 可能停不下来（一直调工具），或者原地打转。
+      没有保险丝的话，它会一直烧你的 API 费用。
+
+    常见 reason：max_steps（步数超限）| user（用户点了停止）| budget（token 超预算）
+    """
+
     type: Literal["stopped"] = "stopped"
     reason: str
