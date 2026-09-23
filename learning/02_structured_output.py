@@ -37,7 +37,8 @@ client = OpenAI(
 )
 MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
 
-QUESTION = "帮我把各门店的销售额画成柱状图"
+# QUESTION = "帮我把各门店的销售额画成柱状图"
+QUESTION = "看看有没有不对劲的地方"
 
 # ── 做法 A：直接问，让它自由发挥 ────────────────────────────────
 print("=" * 62)

@@ -122,7 +122,7 @@ def safe_import(name, *args, **kwargs):
     return builtins.__import__(name, *args, **kwargs)
 
 
-SAFE_BUILTINS = {
+SAFE_BUILTINS = {  
     k: v for k, v in vars(builtins).items()
     if k not in {"open", "eval", "exec", "compile", "__import__", "input", "exit", "quit"}
 }
