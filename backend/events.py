@@ -43,6 +43,8 @@ class Event(BaseModel):
     # 属于哪次对话。一个人可能同时开好几个会话，不能混
 
     ts: datetime = Field(default_factory=datetime.now)
+    #      ← 语法：default_factory 后面给"函数名"（不加括号），
+    #        Pydantic 每次创建对象时替你调用它，得到当前时间
     # 发生时刻。用 default_factory 而不是直接写 datetime.now()，
     # 原因和可变默认值一样：直接写会在"类定义时"求值一次，所有事件就同一个时间了
 
@@ -50,11 +52,15 @@ class Event(BaseModel):
     # 事件类型（"think" / "tool_call" / ...）。子类会把它收窄成固定值
 
     def to_sse(self) -> tuple[str, str]:
+        #      ← 语法：-> 后面写返回值类型；
+        #        tuple[str, str] 表示"由两个字符串组成的元组"
         """转成 SSE（Server-Sent Events）需要的 (事件名, JSON 数据) 格式。
 
         SSE 是浏览器接收流式数据的方式——服务器可以持续往一个连接里推数据。
         """
         return self.type, self.model_dump_json()
+        #      ↑ Pydantic 自带方法：把对象变成 JSON 字符串
+        #        语法：`return a, b` 会打包成一个元组 (a, b)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -79,6 +85,7 @@ class ThinkEvent(Event):
     """
 
     type: Literal["think"] = "think"
+    #      ← 语法：Literal["think"] 意思是"这个字段的值只能是 'think'"
     text: str
 
 
@@ -91,7 +98,7 @@ class ToolCallEvent(Event):
 
     type: Literal["tool_call"] = "tool_call"
     tool: str
-    args: dict
+    args: dict        # ← 语法：dict 就是字典 {键: 值}
 
 
 class ObservationEvent(Event):
@@ -108,7 +115,7 @@ class ObservationEvent(Event):
     """
 
     type: Literal["observation"] = "observation"
-    ok: bool
+    ok: bool          # ← 语法：bool 是布尔值，只有 True / False 两种
     result: str
     chart_id: str | None = None
     # 如果这次执行出了图，chart_id 指向后端存的那张图。

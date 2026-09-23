@@ -64,6 +64,7 @@ class RunPythonArgs(BaseModel):
 class Tool(Protocol):
     name: str
     description: str
+    #      ← 语法：type[X] 表示"X 这个类本身"，不是 X 造出来的对象
     args_schema: type[BaseModel]
 
     def run(self, args: dict, ctx: ToolContext) -> Observation: ...
@@ -96,6 +97,7 @@ class InspectDataTool:
     args_schema = EmptyArgs
 
     def run(self, args: dict, ctx: ToolContext) -> Observation:
+        #      ← 语法：参数后面跟 : 类型 只是提示，Python 不会真检查
         # args 收下就忽略。模型偶尔多传参数，不该因为这个让工具崩掉。
         df = ctx.df
         lines = [
@@ -197,6 +199,8 @@ def _to_openai_schema(tool: Any) -> dict:
     }
 
 
+# ← 语法：TOOLS.values() 取字典里所有的"值"（不要键）；
+#   右边是列表推导式，等价于 for 循环里逐个 append
 TOOL_SCHEMAS: list[dict] = [_to_openai_schema(t) for t in TOOLS.values()]
 
 

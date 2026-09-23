@@ -25,7 +25,9 @@ from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # 必须在 import pyplot 之前，否则需要 GUI 后端
+# ← 语法提示：这一行必须在 import pyplot **之前**执行。
+#   Agg 是"只出图、不开窗口"的后端；服务器上没有屏幕，用默认后端会报错。
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
@@ -105,8 +107,11 @@ class Sandbox:
     def __init__(self, df: pd.DataFrame, chart_dir: str | Path) -> None:
         self.chart_dir = Path(chart_dir)
         self.chart_dir.mkdir(parents=True, exist_ok=True)
-        # 每次 run 都要换新的，用来接住这次执行的 print 输出
+        # ← 语法：StringIO 是"内存里的一个文件"，用来接住 print 的输出。
+        #   每次 run 都要换新的，否则会把上一次的输出混进来。
         self._stdout = io.StringIO()
+
+        # ← 语法：str | None 表示"字符串 或 空值(None)"
         self._chart_id: str | None = None
 
         # 这个字典 = "模型写的代码所看到的世界"。
@@ -127,7 +132,8 @@ class Sandbox:
 
         文件名由服务端生成，模型无法指定路径。
         """
-        chart_id = uuid.uuid4().hex
+        chart_id = uuid.uuid4().hex        # uuid4() 生成随机 ID，.hex 取十六进制字符串
+        # ← 语法：Path 对象用 / 拼路径（不是除法！），等价于 os.path.join
         plt.savefig(self.chart_dir / f"{chart_id}.png", bbox_inches="tight", dpi=110)
         plt.close("all")
         self._chart_id = chart_id
@@ -143,6 +149,7 @@ class Sandbox:
         try:
             # redirect_stdout 把 print 的输出"改道"到我们自己的缓冲区，
             # 这样就能把它抓下来当返回值，而不是打到服务器日志里
+            # ← 语法：with 块结束时会自动"恢复原状"（这里是把 print 改回正常）
             with contextlib.redirect_stdout(self._stdout):
                 self._exec(code)
         except Exception:
@@ -204,6 +211,7 @@ class Sandbox:
                 self.globals,
             )
 
+    # ← 语法：@staticmethod 表示"这个方法不用 self"，就是个放在类里的普通函数
     @staticmethod
     def _truncate(text: str) -> str:
         """截断到 MAX_OUTPUT_CHARS。
@@ -213,5 +221,6 @@ class Sandbox:
         if len(text) <= MAX_OUTPUT_CHARS:
             return text
         suffix = f"\n...[已截断，原长 {len(text)} 字符]"
-        keep = max(0, MAX_OUTPUT_CHARS - len(suffix))
+        keep = max(0, MAX_OUTPUT_CHARS - len(suffix))   # ← 语法：max(a, b) 取较大的那个
+        # ← 语法：切片。text[:keep] 意思是"取前 keep 个字符"
         return text[:keep] + suffix

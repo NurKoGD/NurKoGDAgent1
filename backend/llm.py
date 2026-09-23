@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 # ══════════════════════════════════════════════════════════════
 
 
+# ← 语法：@dataclass 是装饰器。加了它，下面只要列字段名，
+#   Python 会自动帮你生成 __init__（省掉 self.x = x 那一堆）
 @dataclass
 class ToolCall:
     """模型请求调用一次工具。"""
@@ -98,24 +100,23 @@ class LLM:
         self.tokens_out = 0
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> Reply:
-        # ─────────────────────────────────────────────────────
-        # 第 1 步 ▼：组装请求参数
-        #
-        # 为什么不直接写 create(model=..., messages=..., tools=tools)？
-        #   因为 tools 可能是 None，传进去 API 会报错。
-        #   所以要**先收进 dict，只有它不是 None 时才塞进去**。
-        # ─────────────────────────────────────────────────────
+        #      ← 语法：`tools: list[dict] | None = None` 读作
+        #        "tools 要么是字典列表、要么是空；不传就是 None"
+
+        # 为什么先放进 dict，再展开调用，而不是直接写参数？
+        #   因为 tools 可能是 None，传进去 API 会报参数错误。
+        #   所以要"先收进字典，只有不是 None 时才塞进去"。
         kwargs: dict = {"model": self.model, "messages": messages}
 
-        # 只有 tools 不是 None 时才传它。
-        # 为什么？—— 传一个 None 进去，DeepSeek 会报参数错误。
-        # 这就是所谓的「API 契约」：你要按对方规定的方式调用它。
         if tools is not None:
+            # ← 语法：往字典里加一项的写法是——字典名["键"] = 值
+            # 这就是所谓的「API 契约」：要按对方规定的方式调用它。
             kwargs["tools"] = tools
 
         # **kwargs 把字典拆成关键字参数
         #    create(**{"model": x, "messages": y}) 等价于 create(model=x, messages=y)
         resp = self.client.chat.completions.create(**kwargs)
+        #      ← 语法：一层层取属性，最后调用方法。可以理解成"打开盒子再打开盒子"
 
         # 记账。项目要控制成本，每次调用都累计 token。
         if resp.usage:
@@ -134,6 +135,7 @@ class LLM:
         #     ⚠️ 要逐个转换 → 列表推导式
         # ─────────────────────────────────────────────────────
         msg = resp.choices[0].message
+        #          ↑ [0] 是取列表的第一个元素（模型可能给多个候选，我们要第一个）
 
         # 逐项转换。三个细节分别在下面三行里：
         calls = [
