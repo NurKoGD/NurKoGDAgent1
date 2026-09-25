@@ -118,3 +118,62 @@ def test_first_question_becomes_session_title(client):
 
     title = [s for s in client.get("/api/sessions").json() if s["id"] == sid][0]["title"]
     assert title == "各门店销售额是多少？"
+
+
+def test_rename_session(client):
+    did = _upload(client)
+    sid = client.post("/api/sessions", json={"dataset_id": did, "title": "旧名字"}).json()["session_id"]
+
+    r = client.patch(f"/api/sessions/{sid}", json={"title": "新名字"})
+    assert r.status_code == 200 and r.json()["title"] == "新名字"
+
+    assert [s for s in client.get("/api/sessions").json() if s["id"] == sid][0]["title"] == "新名字"
+
+
+def test_rename_rejects_empty_title(client):
+    did = _upload(client)
+    sid = client.post("/api/sessions", json={"dataset_id": did, "title": "t"}).json()["session_id"]
+    assert client.patch(f"/api/sessions/{sid}", json={"title": "   "}).status_code == 400
+
+
+def test_rename_unknown_session_404(client):
+    assert client.patch("/api/sessions/nope", json={"title": "x"}).status_code == 404
+
+
+def test_delete_session_removes_everything(client):
+    """删会话要**级联**删掉它的消息、事件、图表记录，不能留孤儿数据。"""
+    did = _upload(client)
+    sid = client.post("/api/sessions", json={"dataset_id": did, "title": "t"}).json()["session_id"]
+
+    store = server.get_store()
+    store.add_message(sid, "user", "问题")
+    store.add_chart(sid, "chart-1", "/tmp/chart-1.png")
+
+    from backend.events import ThinkEvent
+
+    store.record_event(ThinkEvent(seq=1, session_id=sid, text="想"))
+
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+
+    assert client.get(f"/api/sessions/{sid}/events").json() == []
+    assert store.list_messages(sid) == []
+    assert store.get_session(sid) is None
+    assert sid not in [s["id"] for s in client.get("/api/sessions").json()]
+
+
+def test_delete_unknown_session_404(client):
+    assert client.delete("/api/sessions/nope").status_code == 404
+
+
+def test_delete_does_not_touch_other_sessions(client):
+    """删一个会话不能连累别的（尤其是共用同一份数据的）。"""
+    did = _upload(client)
+    s1 = client.post("/api/sessions", json={"dataset_id": did, "title": "A"}).json()["session_id"]
+    s2 = client.post("/api/sessions", json={"dataset_id": did, "title": "B"}).json()["session_id"]
+
+    client.delete(f"/api/sessions/{s1}")
+
+    remaining = [s["id"] for s in client.get("/api/sessions").json()]
+    assert s2 in remaining
+    # 数据集本身也不能被删 —— 另一个会话还在用它
+    assert client.get(f"/api/datasets/{did}").status_code == 200

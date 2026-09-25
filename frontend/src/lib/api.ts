@@ -53,6 +53,22 @@ export function listSessions() {
   return fetch('/api/sessions').then((r) => check<Session[]>(r))
 }
 
+/** 重命名会话。 */
+export function renameSession(sessionId: string, title: string) {
+  return fetch(`/api/sessions/${sessionId}`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ title }),
+  }).then((r) => check<{ ok: boolean; title: string }>(r))
+}
+
+/** 删除会话及其全部数据。⚠️ 不可恢复 —— 调用方必须先确认。 */
+export function deleteSession(sessionId: string) {
+  return fetch(`/api/sessions/${sessionId}`, { method: 'DELETE' }).then((r) =>
+    check<{ ok: boolean; charts_removed: number }>(r),
+  )
+}
+
 export function ask(sessionId: string, question: string) {
   return fetch(`/api/sessions/${sessionId}/ask`, {
     method: 'POST',

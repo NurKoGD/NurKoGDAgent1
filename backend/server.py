@@ -103,6 +103,10 @@ class AskIn(BaseModel):
     question: str
 
 
+class RenameIn(BaseModel):
+    title: str
+
+
 # ══════════════════════════════════════════════════════════════
 # 数据与会话
 # ══════════════════════════════════════════════════════════════
@@ -148,6 +152,47 @@ async def create_session(body: SessionIn):
 @app.get("/api/sessions")
 async def list_sessions():
     return get_store().list_sessions()
+
+
+@app.patch("/api/sessions/{sid}")
+async def rename_session(sid: str, body: RenameIn):
+    """改会话标题。"""
+    store = get_store()
+    if store.get_session(sid) is None:
+        raise HTTPException(404, "session not found")
+    title = body.title.strip()[:60]
+    if not title:
+        raise HTTPException(400, "标题不能为空")
+    store.update_session_title(sid, title)
+    return {"ok": True, "title": title}
+
+
+@app.delete("/api/sessions/{sid}")
+async def delete_session(sid: str):
+    """删除会话及其全部数据（消息、事件、图表）。
+
+    ⚠️ 不可恢复。前端必须二次确认。
+    """
+    store = get_store()
+    if store.get_session(sid) is None:
+        raise HTTPException(404, "session not found")
+
+    # 万一这一轮还在跑，先叫停 —— 否则它会把新事件写回一个已删除的会话
+    request_stop(sid)
+
+    chart_ids = store.delete_session(sid)
+
+    # 数据库记录删了，磁盘上的 png 也要清掉，否则一直堆着
+    removed = 0
+    for cid in chart_ids:
+        try:
+            (Path(CHART_DIR) / f"{cid}.png").unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            # 删不掉就算了，不该因为一个文件让整个删除失败
+            pass
+    clear_stop(sid)
+    return {"ok": True, "charts_removed": removed}
 
 
 # ══════════════════════════════════════════════════════════════

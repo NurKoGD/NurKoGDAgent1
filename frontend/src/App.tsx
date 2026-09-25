@@ -65,11 +65,28 @@ export default function App() {
     setSidebarOpen(false)
   }
 
+  /** 删掉的正好是当前会话时 —— 用同一份数据开一个新的，
+   *  别让用户面对一个空白页面不知道发生了什么。 */
+  async function handleDeleted(id: string) {
+    if (id !== sessionId) return
+    setSessionId(null)
+    if (dataset) {
+      try {
+        const { session_id } = await createSession(dataset.id, dataset.name)
+        setSessionId(session_id)
+      } catch {
+        /* 建不出来就停在空状态，用户还能手动点「新建对话」 */
+      }
+    }
+    setRefreshKey((k) => k + 1)
+  }
+
   const listProps = {
     currentId: sessionId,
     refreshKey,
     onPick: (s: { id: string; dataset_id: string }) => void pickSession(s.id, s.dataset_id),
     onNew: dataset ? () => void newSession() : undefined,
+    onDeleted: (id: string) => void handleDeleted(id),
     creating,
   }
 

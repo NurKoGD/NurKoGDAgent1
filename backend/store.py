@@ -132,6 +132,30 @@ class Store:
             )
             self.conn.commit()
 
+    def delete_session(self, session_id: str) -> list[str]:
+        """删掉一个会话，以及它名下所有数据（消息、事件、图表记录）。
+
+        返回被删掉的图表 id —— 上层拿它去删磁盘上的 png 文件。
+        数据库和文件系统不归同一个东西管，只能这样分两步。
+
+        ⚠️ 为什么不顺手把 dataset 也删了？
+           因为同一个数据集可以被多个会话共用（「新建对话」就是这个用法）。
+           这里删了会连累别的会话。清理孤儿数据集是另一件事，没做。
+        """
+        with self._lock:
+            chart_ids = [
+                r["id"]
+                for r in self.conn.execute(
+                    "SELECT id FROM chart WHERE session_id=?", (session_id,)
+                ).fetchall()
+            ]
+            self.conn.execute("DELETE FROM chart WHERE session_id=?", (session_id,))
+            self.conn.execute("DELETE FROM trace_event WHERE session_id=?", (session_id,))
+            self.conn.execute("DELETE FROM message WHERE session_id=?", (session_id,))
+            self.conn.execute("DELETE FROM session WHERE id=?", (session_id,))
+            self.conn.commit()
+        return chart_ids
+
     def count_user_messages(self, session_id: str) -> int:
         """这个会话里用户问过几次。用来判断"是不是第一次提问"。"""
         with self._lock:
