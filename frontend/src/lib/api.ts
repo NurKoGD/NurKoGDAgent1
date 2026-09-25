@@ -1,0 +1,58 @@
+/** 后端接口封装。
+ *
+ * 为什么统一放这里？
+ *   组件里不该出现 URL 字符串 —— 万一接口路径改了，只改这一个文件。
+ */
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
+export interface Schema {
+  columns: string[]
+  dtypes: Record<string, string>
+  row_count: number
+  missing: Record<string, number>
+  head: Record<string, unknown>[]
+}
+
+export interface Session {
+  id: string
+  title: string
+  dataset_id: string
+  created_at: string
+}
+
+async function check<T>(r: Response): Promise<T> {
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
+  return r.json() as Promise<T>
+}
+
+export function uploadDataset(file: File) {
+  const fd = new FormData()
+  fd.append('file', file)
+  return fetch('/api/datasets', { method: 'POST', body: fd }).then((r) =>
+    check<{ dataset_id: string; name: string; schema: Schema }>(r),
+  )
+}
+
+export function createSession(datasetId: string, title: string) {
+  return fetch('/api/sessions', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ dataset_id: datasetId, title }),
+  }).then((r) => check<{ session_id: string }>(r))
+}
+
+export function listSessions() {
+  return fetch('/api/sessions').then((r) => check<Session[]>(r))
+}
+
+export function ask(sessionId: string, question: string) {
+  return fetch(`/api/sessions/${sessionId}/ask`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ question }),
+  }).then((r) => check<{ ok: boolean }>(r))
+}
+
+export const streamUrl = (sid: string) => `/api/sessions/${sid}/stream`
+export const chartUrl = (id: string) => `/api/charts/${id}`

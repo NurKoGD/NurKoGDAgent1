@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+/* SSE 推送的事件渲染时有个小动画，让"思考链一行行长出来"更明显 */
+@keyframes fade-in-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.event-row {
+  animation: fade-in-up 0.18s ease-out;
+}

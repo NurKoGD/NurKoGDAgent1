@@ -1,0 +1,150 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ask, streamUrl } from '../lib/api'
+
+/** 后端产出的事件。字段和后端 backend/events.py 里的一一对应。 */
+export interface AgentEvent {
+  seq: number
+  type: 'think' | 'tool_call' | 'observation' | 'answer' | 'error' | 'stopped'
+  text?: string
+  tool?: string
+  args?: Record<string, unknown>
+  ok?: boolean
+  result?: string
+  chart_id?: string | null
+  reason?: string
+  message?: string
+}
+
+/** 一轮问答。 */
+export interface Turn {
+  question: string
+  answer?: string
+}
+
+/** 这三种事件意味着"这一轮结束了"。 */
+const TERMINAL = new Set(['answer', 'stopped', 'error'])
+
+const EVENT_TYPES = [
+  'think',
+  'tool_call',
+  'observation',
+  'answer',
+  'error',
+  'stopped',
+] as const
+
+/**
+ * 管理一次会话的完整流程：提问 → 订阅事件流 → 收结论。
+ *
+ * 为什么把状态都收在这个 hook 里，而不是拆到各组件？
+ *   因为"当前跑到第几步""结论是什么"这些状态在组件之间是共享的，
+ *   拆开会出现两处状态不同步的问题。收在一处，只有一个真相。
+ */
+export function useAnalysis(sessionId: string | null) {
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [events, setEvents] = useState<AgentEvent[]>([])
+  const [running, setRunning] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [loadingHistory, setLoadingHistory] = useState(false)
+
+  const esRef = useRef<EventSource | null>(null)
+
+  const closeStream = useCallback(() => {
+    esRef.current?.close()
+    esRef.current = null
+    setConnected(false)
+  }, [])
+
+  // 切换会话时：关掉旧连接，清空状态，拉一次历史事件
+  useEffect(() => {
+    closeStream()
+    setTurns([])
+    setEvents([])
+    setRunning(false)
+
+    if (!sessionId) return
+
+    let cancelled = false
+    setLoadingHistory(true)
+    fetch(`/api/sessions/${sessionId}/events`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows: { payload: AgentEvent }[]) => {
+        if (!cancelled) setEvents(rows.map((r) => r.payload))
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoadingHistory(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId, closeStream])
+
+  // 组件卸载时一定要关连接，否则 SSE 会一直挂着
+  useEffect(() => closeStream, [closeStream])
+
+  const send = useCallback(
+    async (question: string) => {
+      if (!sessionId || running || !question.trim()) return
+
+      setEvents([])
+      setTurns((prev) => [...prev, { question }])
+      setRunning(true)
+
+      try {
+        await ask(sessionId, question)
+      } catch {
+        setRunning(false)
+        return
+      }
+
+      const es = new EventSource(streamUrl(sessionId))
+      esRef.current = es
+      es.onopen = () => setConnected(true)
+      es.onerror = () => setConnected(false)
+
+      // 去重：SSE 重连时可能重复推送同一条事件
+      const seen = new Set<number>()
+
+      const handle = (e: MessageEvent) => {
+        let ev: AgentEvent
+        try {
+          ev = JSON.parse(e.data) as AgentEvent
+        } catch {
+          return
+        }
+        if (seen.has(ev.seq)) return
+        seen.add(ev.seq)
+
+        setEvents((prev) => [...prev, ev])
+
+        // 结论到达时，贴到当前这一轮上
+        if (ev.type === 'answer' && ev.text) {
+          setTurns((prev) => {
+            const next = [...prev]
+            const last = next[next.length - 1]
+            if (last) next[next.length - 1] = { ...last, answer: ev.text }
+            return next
+          })
+        }
+
+        if (TERMINAL.has(ev.type)) {
+          setRunning(false)
+          closeStream()
+        }
+      }
+
+      for (const t of EVENT_TYPES) {
+        es.addEventListener(t, handle as EventListener)
+      }
+      es.addEventListener('done', () => {
+        setRunning(false)
+        closeStream()
+      })
+    },
+    [sessionId, running, closeStream],
+  )
+
+  return { turns, events, running, connected, loadingHistory, send }
+}
