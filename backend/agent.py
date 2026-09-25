@@ -82,10 +82,17 @@ class RunContext:
     session_id: str
     tool_ctx: ToolContext
     max_steps: int = 10
-    seq: int = field(default=0, init=False)   # ← field(init=False) = 不写进构造参数
+
+    # 当前发到几号了。默认 0，所以第一次 next_seq() 给出 1。
+    #
+    # ⚠️ 同一个会话里第 2 次、第 3 次提问时，**必须传上次的最大 seq 进来**，
+    #    否则序号会从 1 重来，和上一轮撞车 ——
+    #    前端按 seq 增量读事件时会以为"没有新事件"，直接把上一轮的答案又显示一遍。
+    #    调用方（server.py）用 store.max_seq(session_id) 取这个值。
+    seq: int = 0
 
     def next_seq(self) -> int:
-        """领下一个序号。从 1 开始，每次加 1。"""
+        """领下一个序号。每次加 1。"""
         self.seq += 1
         return self.seq
 

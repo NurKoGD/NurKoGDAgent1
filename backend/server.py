@@ -149,6 +149,9 @@ def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
         session_id=session_id,
         tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, CHART_DIR)),
         max_steps=MAX_STEPS,
+        # ⚠️ 接着上次的序号往下发，不能从 1 重来。
+        #    同一个会话可以被问很多次，序号撞车会让前端收不到新事件。
+        seq=store.max_seq(session_id),
     )
 
     try:
@@ -191,19 +194,24 @@ async def list_events(sid: str, after: int = 0):
 
 
 @app.get("/api/sessions/{sid}/stream")
-async def stream(sid: str, request: Request):
+async def stream(sid: str, request: Request, after: int = 0):
     """SSE 端点：持续把新事件推给浏览器。
 
     做法是**轮询数据库**（每 0.25 秒查一次有没有新的 seq）。
 
     为什么不用内存队列？因为队列里的东西断线就丢了。
-    走数据库的话，前端重连时带上 Last-Event-ID，就能接着上次的位置继续读。
+    走数据库的话，前端重连时带上位置，就能接着上次的地方继续读。
+
+    `after` 从哪来，有两种情况：
+      · 前端主动带上（`?after=N`）—— 新提一个问题时用，
+        告诉服务端"我只要 N 之后的事件"，避免把历史重放一遍
+        （重放会在遇到历史里的 answer 时立刻结束流）
+      · 浏览器自动带的 `Last-Event-ID` 头 —— SSE 断线重连时用
     """
     store = get_store()
 
     async def gen():
-        # 前端重连时会自动带上这个头，值是最后收到的事件 seq
-        last = int(request.headers.get("last-event-id") or 0)
+        last = after or int(request.headers.get("last-event-id") or 0)
         deadline = time.time() + 600          # 最长推 10 分钟，防止连接泄漏
 
         while time.time() < deadline:

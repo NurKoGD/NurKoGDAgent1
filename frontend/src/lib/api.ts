@@ -54,5 +54,14 @@ export function ask(sessionId: string, question: string) {
   }).then((r) => check<{ ok: boolean }>(r))
 }
 
-export const streamUrl = (sid: string) => `/api/sessions/${sid}/stream`
+/** 事件流地址。
+ *
+ * after = 从哪个 seq 之后开始推。
+ * **新提一个问题时必须带上它**，否则服务端会把整个会话的历史重放一遍，
+ * 而重放遇到历史里那条 answer 就会立刻关闭流 —— 结果就是：
+ * 你问了新问题，看到的却是上一次的回答。
+ */
+export const streamUrl = (sid: string, after = 0) =>
+  `/api/sessions/${sid}/stream?after=${after}`
+
 export const chartUrl = (id: string) => `/api/charts/${id}`

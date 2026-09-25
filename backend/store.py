@@ -155,6 +155,23 @@ class Store:
             )
             self.conn.commit()
 
+    def max_seq(self, session_id: str) -> int:
+        """这个会话里现有事件的最大 seq。没有就返回 0。
+
+        ⚠️ 为什么需要它：
+          同一个会话里可能被问很多次，每次都会新建一个 RunContext。
+          如果每次都从 seq=1 开始发号，就会和上一次的事件**序号撞车**，
+          前端按 seq 增量读取时会误判"没有新事件"，直接卡住。
+
+          所以新一轮开始前，要先问一句"上次发到几号了"，接着往下发。
+        """
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT MAX(seq) AS m FROM trace_event WHERE session_id=?",
+                (session_id,),
+            ).fetchone()
+        return int(row["m"] or 0)
+
     def list_events(self, session_id: str, after_seq: int = 0) -> list[dict]:
         """取 seq 大于 after_seq 的事件。
 

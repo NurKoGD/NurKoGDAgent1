@@ -49,6 +49,10 @@ export function useAnalysis(sessionId: string | null) {
 
   const esRef = useRef<EventSource | null>(null)
 
+  // 已经收到的最大 seq。提问时要告诉服务端"我只要这之后的"，
+  // 否则服务端会重放整个会话历史，遇到历史里的 answer 就直接关流了。
+  const lastSeqRef = useRef(0)
+
   const closeStream = useCallback(() => {
     esRef.current?.close()
     esRef.current = null
@@ -61,6 +65,7 @@ export function useAnalysis(sessionId: string | null) {
     setTurns([])
     setEvents([])
     setRunning(false)
+    lastSeqRef.current = 0
 
     if (!sessionId) return
 
@@ -69,7 +74,11 @@ export function useAnalysis(sessionId: string | null) {
     fetch(`/api/sessions/${sessionId}/events`)
       .then((r) => (r.ok ? r.json() : []))
       .then((rows: { payload: AgentEvent }[]) => {
-        if (!cancelled) setEvents(rows.map((r) => r.payload))
+        if (cancelled) return
+        const evs = rows.map((r) => r.payload)
+        setEvents(evs)
+        // 历史也参与序号推进，这样下一次提问才知道该从哪继续
+        lastSeqRef.current = evs.reduce((m, e) => Math.max(m, e.seq), 0)
       })
       .catch(() => undefined)
       .finally(() => {
@@ -88,6 +97,10 @@ export function useAnalysis(sessionId: string | null) {
     async (question: string) => {
       if (!sessionId || running || !question.trim()) return
 
+      // 先记下"我现在收到哪了"，清空显示之后再订阅时用它当起点。
+      // ⚠️ 顺序很重要：必须在 setEvents([]) 之前读。
+      const from = lastSeqRef.current
+
       setEvents([])
       setTurns((prev) => [...prev, { question }])
       setRunning(true)
@@ -99,7 +112,7 @@ export function useAnalysis(sessionId: string | null) {
         return
       }
 
-      const es = new EventSource(streamUrl(sessionId))
+      const es = new EventSource(streamUrl(sessionId, from))
       esRef.current = es
       es.onopen = () => setConnected(true)
       es.onerror = () => setConnected(false)
@@ -116,6 +129,7 @@ export function useAnalysis(sessionId: string | null) {
         }
         if (seen.has(ev.seq)) return
         seen.add(ev.seq)
+        lastSeqRef.current = Math.max(lastSeqRef.current, ev.seq)
 
         setEvents((prev) => [...prev, ev])
 

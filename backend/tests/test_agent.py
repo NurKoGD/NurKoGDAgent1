@@ -12,7 +12,14 @@ import pandas as pd
 import pytest
 
 from backend.agent import RunContext, build_system_prompt, run_analysis
-from backend.events import AnswerEvent, ObservationEvent, StoppedEvent, ToolCallEvent
+from backend.events import (
+    AnswerEvent,
+    ObservationEvent,
+    StoppedEvent,
+    ThinkEvent,
+    ToolCallEvent,
+)
+from backend.store import Store
 from backend.llm import FakeLLM, Reply, ToolCall
 from backend.sandbox import Sandbox
 from backend.tools import ToolContext
@@ -118,3 +125,49 @@ def test_system_prompt_mentions_columns(ctx):
     prompt = build_system_prompt(ctx.tool_ctx.df)
     assert "月份" in prompt
     assert "金额" in prompt
+
+
+def test_seq_continues_across_runs_in_same_session(tmp_path):
+    """同一会话里的第二次分析，seq 必须接着上次，不能从 1 重来。
+
+    ⚠️ 这是真实踩过的 bug：
+        序号撞车后，前端按 seq 增量读事件时会以为"没有新事件"，
+        于是第二次提问显示的还是上一次的答案。
+    """
+    df = pd.DataFrame({"金额": [10, 20]})
+    store = Store(str(tmp_path / "t.db"))
+    did = store.create_dataset("d", "f.csv", {}, "p")
+    sid = store.create_session(did, "t")
+
+    def run_once(question: str) -> list[int]:
+        ctx = RunContext(
+            session_id=sid,
+            tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, tmp_path)),
+            seq=store.max_seq(sid),          # ← 和 server.py 里的做法一致
+        )
+        llm = FakeLLM([Reply(content="答案", tool_calls=[])])
+        seqs: list[int] = []
+        for ev in run_analysis(question, llm, ctx):
+            store.record_event(ev)
+            seqs.append(ev.seq)
+        return seqs
+
+    assert run_once("第一个问题") == [1]
+    assert run_once("第二个问题") == [2]     # ← 接着上次，而不是又从 1 开始
+    assert run_once("第三个问题") == [3]
+    store.close()
+
+
+def test_max_seq_is_per_session(tmp_path):
+    """max_seq 是「按会话」统计的，不同会话互不干扰。"""
+    store = Store(str(tmp_path / "t.db"))
+    d1 = store.create_dataset("d1", "a.csv", {}, "p")
+    d2 = store.create_dataset("d2", "b.csv", {}, "p")
+    s1 = store.create_session(d1, "s1")
+    s2 = store.create_session(d2, "s2")
+
+    store.record_event(ThinkEvent(seq=7, session_id=s1, text="x"))
+
+    assert store.max_seq(s1) == 7
+    assert store.max_seq(s2) == 0        # 另一个会话不受影响
+    store.close()
