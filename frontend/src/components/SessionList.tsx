@@ -96,7 +96,8 @@ export default function SessionList({
           <p className="text-xs text-slate-400">还没有记录</p>
         </div>
       ) : (
-        {/* overflow-x-hidden：只让列表竖向滚，不要出现横向滚动条 */}
+        // overflow-x-hidden：只让列表竖向滚，不要出现横向滚动条
+        // （注意这里要用 JS 注释 —— 三元分支必须是单个表达式，塞不了 {/* */}）
         <ul className="thin-scroll flex-1 overflow-x-hidden overflow-y-auto py-1">
           {sessions.map((s) => {
             const active = s.id === currentId
