@@ -43,8 +43,9 @@
 用户说「做」「实现」「继续开发」时进入。
 
 - 设计文档：`docs/superpowers/specs/2026-09-21-data-agent-design.md`
-- 实施计划：`docs/superpowers/plans/2026-09-21-data-agent.md`（17 个任务）
-- 交接说明：`docs/HANDOVER-T3-T6.md`（**已作废**，保留仅供参考）
+- 实施计划：`docs/superpowers/plans/2026-09-21-data-agent.md`（T1-T15 已完成，T16/T17 可选）
+- 答辩材料：`docs/答辩准备.md` · 源码解读：`docs/源码解读.md`
+- 文档索引：`docs/README.md`
 
 **开发时以设计文档和实施计划为准**，不要另起炉灶。
 
