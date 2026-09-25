@@ -9,7 +9,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAnalysis } from '../hooks/useAnalysis'
+import { useAnalysis, type Turn } from '../hooks/useAnalysis'
 import ThoughtTrail from './ThoughtTrail'
 
 const EXAMPLES = [
@@ -19,7 +19,7 @@ const EXAMPLES = [
   '把各门店销售额画成柱状图',
 ]
 
-/** 点击就能用的示例问题。空状态时给用户一个起点，而不是一片空白。 */
+/** 空状态：给几个能直接点的例子，而不是一片空白。 */
 function Examples({ onPick }: { onPick: (q: string) => void }) {
   return (
     <div className="mx-auto max-w-md py-10 text-center">
@@ -43,14 +43,8 @@ function Examples({ onPick }: { onPick: (q: string) => void }) {
   )
 }
 
-/** 运行中的状态条：转圈 + 耗时 + 停止按钮。 */
-function RunningBar({
-  startedAt,
-  onStop,
-}: {
-  startedAt: number
-  onStop: () => void
-}) {
+/** 运行中状态条：转圈 + 耗时 + 停止按钮。 */
+function RunningBar({ startedAt, onStop }: { startedAt: number; onStop: () => void }) {
   const [secs, setSecs] = useState(0)
 
   useEffect(() => {
@@ -77,17 +71,80 @@ function RunningBar({
   )
 }
 
+/** 一轮问答。 */
+function TurnView({
+  turn,
+  isLast,
+  running,
+  onRetry,
+}: {
+  turn: Turn
+  isLast: boolean
+  running: boolean
+  onRetry: (q: string) => void
+}) {
+  const errored = !running && turn.steps.some((s) => s.type === 'error')
+  const errMsg = turn.steps.find((s) => s.type === 'error')?.message
+
+  return (
+    <div className="mb-6 space-y-2">
+      {turn.question && (
+        <div className="flex justify-end">
+          <div className="max-w-[75%] rounded-2xl rounded-br-md bg-slate-900 px-3.5 py-2 text-sm leading-relaxed text-white">
+            {turn.question}
+          </div>
+        </div>
+      )}
+
+      <div className="max-w-[92%]">
+        {/* 每一轮都带自己的思考链 —— 现在往回翻也能看到当时的过程 */}
+        <ThoughtTrail events={turn.steps} defaultOpen={isLast && running} />
+
+        {turn.pending && (
+          <p className="py-2 text-xs text-slate-400">已发送，等待 Agent 响应…</p>
+        )}
+
+        {turn.answer && (
+          <div className="whitespace-pre-wrap rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-800">
+            {turn.answer}
+          </div>
+        )}
+
+        {errored && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3"
+          >
+            <TriangleAlert size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-red-800">这一轮分析出错了</p>
+              {errMsg && (
+                <p className="mt-0.5 text-xs break-words text-red-700">{errMsg}</p>
+              )}
+              {turn.question && (
+                <button
+                  onClick={() => onRetry(turn.question)}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs text-red-700 transition hover:bg-red-100"
+                >
+                  <RotateCcw size={12} aria-hidden />
+                  重试这个问题
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function ChatPanel({ sessionId }: { sessionId: string }) {
-  const { turns, events, running, loadingHistory, send, stop, retry } =
-    useAnalysis(sessionId)
+  const { turns, running, loadingHistory, send, stop, retry } = useAnalysis(sessionId)
   const [input, setInput] = useState('')
   const [startedAt, setStartedAt] = useState(0)
 
-  // 滚动容器 + "用户是否在底部"的追踪。
-  //
-  // ⚠️ 为什么要追踪：原来每来一条事件就强制滚到底。
-  //    用户想往上翻看前面的步骤时，会被一直拽回来 —— 非常烦。
-  //    正确做法：只在用户本来就贴着底部时才自动滚。
+  // 只追踪"用户是否贴着底部"。原来每来一条事件就强制滚到底，
+  // 用户想往上翻的时候会被一直拽回来 —— 很烦。
   const scrollRef = useRef<HTMLDivElement>(null)
   const [atBottom, setAtBottom] = useState(true)
 
@@ -105,7 +162,15 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
 
   useEffect(() => {
     if (atBottom) scrollToBottom()
-  }, [events.length, turns.length, atBottom, scrollToBottom])
+  }, [turns.length, atBottom, scrollToBottom])
+
+  // 新一轮开始时直接跳到底，别慢慢滚
+  useEffect(() => {
+    if (running) {
+      setAtBottom(true)
+      scrollToBottom(false)
+    }
+  }, [running, scrollToBottom])
 
   function submit(text: string) {
     if (!text.trim() || running) return
@@ -113,9 +178,6 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
     setStartedAt(Date.now())
     void send(text)
   }
-
-  // 出错时给"重试"，而不是只显示一行红字让用户自己猜怎么办
-  const failed = !running && events.some((e) => e.type === 'error')
 
   return (
     <div className="relative flex h-full flex-col">
@@ -131,66 +193,22 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
           </div>
         )}
 
-        {!loadingHistory && turns.length === 0 && events.length === 0 && (
-          <Examples onPick={submit} />
-        )}
+        {!loadingHistory && turns.length === 0 && <Examples onPick={submit} />}
 
-        {turns.map((t, i) => {
-          const isLast = i === turns.length - 1
-          return (
-            <div key={i} className="mb-5 space-y-2">
-              <div className="flex justify-end">
-                <div className="max-w-[75%] rounded-2xl rounded-br-md bg-slate-900 px-3.5 py-2 text-sm leading-relaxed text-white">
-                  {t.question}
-                </div>
-              </div>
-
-              <div className="max-w-[92%]">
-                {isLast && <ThoughtTrail events={events} />}
-                {t.answer && (
-                  <div className="whitespace-pre-wrap rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-800">
-                    {t.answer}
-                  </div>
-                )}
-              </div>
-            </div>
-          )
-        })}
-
-        {/* 刷新页面后回看这次会话的完整记录 */}
-        {!loadingHistory && turns.length === 0 && events.length > 0 && (
-          <ThoughtTrail events={events} />
-        )}
-
-        {failed && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3"
-          >
-            <TriangleAlert size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm text-red-800">这一轮分析出错了</p>
-              <p className="mt-0.5 text-xs break-words text-red-700">
-                {events.find((e) => e.type === 'error')?.message}
-              </p>
-              <button
-                onClick={() => {
-                  const q = turns[turns.length - 1]?.question
-                  if (q) retry(q)
-                }}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs text-red-700 transition hover:bg-red-100"
-              >
-                <RotateCcw size={12} aria-hidden />
-                重试这个问题
-              </button>
-            </div>
-          </div>
-        )}
+        {!loadingHistory &&
+          turns.map((t, i) => (
+            <TurnView
+              key={i}
+              turn={t}
+              isLast={i === turns.length - 1}
+              running={running}
+              onRetry={retry}
+            />
+          ))}
 
         <div className="h-1" />
       </div>
 
-      {/* 用户翻到上面去了 —— 给个"回到底部"，而不是硬把他拽回去 */}
       {!atBottom && (
         <button
           onClick={() => scrollToBottom()}

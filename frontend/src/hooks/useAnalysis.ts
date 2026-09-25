@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ask, stopAnalysis, streamUrl } from '../lib/api'
 
 /** 后端产出的事件。字段和后端 backend/events.py 里的一一对应。 */
 export interface AgentEvent {
   seq: number
-  type: 'think' | 'tool_call' | 'observation' | 'answer' | 'error' | 'stopped'
-  ts?: string // 后端给的时间戳，用来算耗时
+  type: 'question' | 'think' | 'tool_call' | 'observation' | 'answer' | 'error' | 'stopped'
+  ts?: string
   text?: string
   tool?: string
   args?: Record<string, unknown>
@@ -16,16 +16,20 @@ export interface AgentEvent {
   message?: string
 }
 
-/** 一轮问答。 */
+/** 一轮问答：问什么、Agent 怎么做的、答什么。 */
 export interface Turn {
   question: string
   answer?: string
+  steps: AgentEvent[]
+  /** 乐观添加、还没被事件流确认的那一轮 */
+  pending?: boolean
 }
 
 /** 这三种事件意味着"这一轮结束了"。 */
 const TERMINAL = new Set(['answer', 'stopped', 'error'])
 
 const EVENT_TYPES = [
+  'question',
   'think',
   'tool_call',
   'observation',
@@ -35,23 +39,45 @@ const EVENT_TYPES = [
 ] as const
 
 /**
- * 管理一次会话的完整流程：提问 → 订阅事件流 → 收结论。
+ * 从事件流还原出对话轮次。
  *
- * 为什么把状态都收在这个 hook 里，而不是拆到各组件？
- *   因为"当前跑到第几步""结论是什么"这些状态在组件之间是共享的，
- *   拆开会出现两处状态不同步的问题。收在一处，只有一个真相。
+ * **为什么这么做，而不是在前端单独维护一份 turns 数组？**
+ *   因为那样会有两个真相来源：本地数组和事件流。切回历史会话时，
+ *   本地数组是空的，你就只看到一堆没有问题的思考步骤
+ *   —— 用户问过什么全丢了。
+ *
+ * 现在事件流是自描述的（QuestionEvent 开头，AnswerEvent 结尾），
+ * 前端只要按 question 切分就能还原出完整历史。**实时和历史走同一条代码路径。**
  */
+function deriveTurns(events: AgentEvent[]): Turn[] {
+  const turns: Turn[] = []
+
+  for (const e of events) {
+    if (e.type === 'question') {
+      turns.push({ question: e.text ?? '', steps: [] })
+      continue
+    }
+
+    // 兜底：老数据（加 QuestionEvent 之前存的）没有 question 事件
+    if (turns.length === 0) turns.push({ question: '', steps: [] })
+
+    const cur = turns[turns.length - 1]
+    if (e.type === 'answer') cur.answer = e.text
+    else cur.steps.push(e)
+  }
+
+  return turns
+}
+
 export function useAnalysis(sessionId: string | null) {
-  const [turns, setTurns] = useState<Turn[]>([])
   const [events, setEvents] = useState<AgentEvent[]>([])
   const [running, setRunning] = useState(false)
   const [connected, setConnected] = useState(false)
   const [loadingHistory, setLoadingHistory] = useState(false)
+  // 刚发出、还没在事件流里出现的问题 —— 让界面立刻有反馈，不用等一个来回
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null)
 
   const esRef = useRef<EventSource | null>(null)
-
-  // 已经收到的最大 seq。提问时要告诉服务端"我只要这之后的"，
-  // 否则服务端会重放整个会话历史，遇到历史里的 answer 就直接关流了。
   const lastSeqRef = useRef(0)
 
   const closeStream = useCallback(() => {
@@ -60,12 +86,12 @@ export function useAnalysis(sessionId: string | null) {
     setConnected(false)
   }, [])
 
-  // 切换会话时：关掉旧连接，清空状态，拉一次历史事件
+  // 切换会话：关连接、清状态、拉历史事件
   useEffect(() => {
     closeStream()
-    setTurns([])
     setEvents([])
     setRunning(false)
+    setPendingQuestion(null)
     lastSeqRef.current = 0
 
     if (!sessionId) return
@@ -78,7 +104,6 @@ export function useAnalysis(sessionId: string | null) {
         if (cancelled) return
         const evs = rows.map((r) => r.payload)
         setEvents(evs)
-        // 历史也参与序号推进，这样下一次提问才知道该从哪继续
         lastSeqRef.current = evs.reduce((m, e) => Math.max(m, e.seq), 0)
       })
       .catch(() => undefined)
@@ -91,25 +116,25 @@ export function useAnalysis(sessionId: string | null) {
     }
   }, [sessionId, closeStream])
 
-  // 组件卸载时一定要关连接，否则 SSE 会一直挂着
   useEffect(() => closeStream, [closeStream])
 
   const send = useCallback(
     async (question: string) => {
       if (!sessionId || running || !question.trim()) return
 
-      // 先记下"我现在收到哪了"，清空显示之后再订阅时用它当起点。
-      // ⚠️ 顺序很重要：必须在 setEvents([]) 之前读。
       const from = lastSeqRef.current
 
-      setEvents([])
-      setTurns((prev) => [...prev, { question }])
+      // ⚠️ 这里**不清空 events**。
+      //    清空的话，前面几轮的对话和思考链就都没了。
+      //    新事件会追加在后面，每一轮各自带自己的过程。
+      setPendingQuestion(question)
       setRunning(true)
 
       try {
         await ask(sessionId, question)
       } catch {
         setRunning(false)
+        setPendingQuestion(null)
         return
       }
 
@@ -118,7 +143,6 @@ export function useAnalysis(sessionId: string | null) {
       es.onopen = () => setConnected(true)
       es.onerror = () => setConnected(false)
 
-      // 去重：SSE 重连时可能重复推送同一条事件
       const seen = new Set<number>()
 
       const handle = (e: MessageEvent) => {
@@ -134,15 +158,8 @@ export function useAnalysis(sessionId: string | null) {
 
         setEvents((prev) => [...prev, ev])
 
-        // 结论到达时，贴到当前这一轮上
-        if (ev.type === 'answer' && ev.text) {
-          setTurns((prev) => {
-            const next = [...prev]
-            const last = next[next.length - 1]
-            if (last) next[next.length - 1] = { ...last, answer: ev.text }
-            return next
-          })
-        }
+        // 问题事件到了，乐观显示的那条可以撤了（事件流里已经有了）
+        if (ev.type === 'question') setPendingQuestion(null)
 
         if (TERMINAL.has(ev.type)) {
           setRunning(false)
@@ -161,27 +178,31 @@ export function useAnalysis(sessionId: string | null) {
     [sessionId, running, closeStream],
   )
 
-  /** 请求停止。不立刻关流 —— 等服务端把 stopped 事件推过来再关，
-   *  这样前端能看到"已停止"这一步，而不是界面突然静默。 */
   const stop = useCallback(async () => {
     if (!sessionId || !running) return
     try {
       await stopAnalysis(sessionId)
     } catch {
-      // 停止请求失败也要关掉连接，否则界面会一直转圈
       setRunning(false)
       closeStream()
     }
   }, [sessionId, running, closeStream])
 
-  /** 把上一轮的错误清掉，好让用户重试 */
   const retry = useCallback(
     (question: string) => {
-      setTurns((prev) => prev.slice(0, -1)) // 去掉失败的那一轮
       void send(question)
     },
     [send],
   )
+
+  // 轮次从事件流推导 —— 单一真相来源
+  const turns = useMemo(() => {
+    const derived = deriveTurns(events)
+    if (pendingQuestion) {
+      derived.push({ question: pendingQuestion, steps: [], pending: true })
+    }
+    return derived
+  }, [events, pendingQuestion])
 
   return { turns, events, running, connected, loadingHistory, send, stop, retry }
 }

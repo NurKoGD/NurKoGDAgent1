@@ -31,6 +31,7 @@ from backend.events import (
     AnswerEvent,
     Event,
     ObservationEvent,
+    QuestionEvent,
     StoppedEvent,
     ThinkEvent,
     ToolCallEvent,
@@ -154,6 +155,11 @@ def run_analysis(
     注意函数签名里的 `-> Iterator[Event]`：
     它说明这个函数是"生成器"——用 yield 一次次吐事件，而不是 return 一个结果。
     """
+    # 先把问题本身作为第一个事件吐出去 ——
+    # 这样事件流才是自描述的（问题 → 过程 → 结论），
+    # 前端切回历史会话时才知道"这一轮问的是什么"。
+    yield _make_event(QuestionEvent, ctx, text=question)
+
     messages: list[dict] = [
         {"role": "system", "content": build_system_prompt(ctx.tool_ctx.df)},
         {"role": "user", "content": question},

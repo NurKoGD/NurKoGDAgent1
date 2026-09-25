@@ -42,8 +42,10 @@ def types_of(events):
 def test_immediate_answer_needs_no_tool(ctx):
     llm = FakeLLM([Reply(content="你好", tool_calls=[])])
     events = list(run_analysis("你好", llm, ctx))
-    assert types_of(events) == ["answer"]
+    # 事件流是自描述的：问题 → 结论
+    assert types_of(events) == ["question", "answer"]
     assert events[0].text == "你好"
+    assert events[1].text == "你好"
 
 
 def test_tool_call_cycle_then_answer(ctx):
@@ -52,8 +54,8 @@ def test_tool_call_cycle_then_answer(ctx):
         Reply(content="答案是 3 月", tool_calls=[]),
     ])
     events = list(run_analysis("哪个月最高", llm, ctx))
-    assert types_of(events) == ["tool_call", "observation", "answer"]
-    obs = events[1]
+    assert types_of(events) == ["question", "tool_call", "observation", "answer"]
+    obs = events[2]
     assert obs.ok is True
     assert "金额" in obs.result
 
@@ -107,7 +109,7 @@ def test_seq_is_monotonic_starting_at_one(ctx):
         Reply(content="完成", tool_calls=[]),
     ])
     events = list(run_analysis("问题", llm, ctx))
-    assert [e.seq for e in events] == [1, 2, 3]
+    assert [e.seq for e in events] == [1, 2, 3, 4]   # question, tool_call, observation, answer
 
 
 def test_unknown_tool_returns_error_observation_not_crash(ctx):
@@ -152,9 +154,10 @@ def test_seq_continues_across_runs_in_same_session(tmp_path):
             seqs.append(ev.seq)
         return seqs
 
-    assert run_once("第一个问题") == [1]
-    assert run_once("第二个问题") == [2]     # ← 接着上次，而不是又从 1 开始
-    assert run_once("第三个问题") == [3]
+    # 每轮 = question + answer 两个事件
+    assert run_once("第一个问题") == [1, 2]
+    assert run_once("第二个问题") == [3, 4]   # ← 接着上次，而不是又从 1 开始
+    assert run_once("第三个问题") == [5, 6]
     store.close()
 
 
@@ -190,7 +193,8 @@ def test_stop_request_exits_loop_early(ctx):
     events = []
     for ev in run_analysis("问题", llm, ctx):
         events.append(ev)
-        stop["v"] = True      # 看到第一个事件就点停止
+        if ev.type == "observation":
+            stop["v"] = True  # 第一次工具执行完，用户点停止
 
     assert isinstance(events[-1], StoppedEvent)
     assert events[-1].reason == "user"

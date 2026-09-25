@@ -73,6 +73,27 @@ class Event(BaseModel):
 # ══════════════════════════════════════════════════════════════
 
 
+class QuestionEvent(Event):
+    """用户这次问的问题。
+
+    **每一轮分析的第一个事件。**
+
+    为什么必须有它？
+      没有的话，事件流是"残缺"的 —— 你能看到 Agent 想了什么、调了什么工具，
+      但不知道它**在回答什么问题**。
+
+      后果很具体：切回历史会话时，前端只能拿到 trace_event，
+      看到的是一堆没有上下文的思考步骤，用户问过什么完全丢失。
+
+    加上它之后，事件流就是**自描述**的：
+      以 QuestionEvent 开头，以 AnswerEvent 结尾，中间是过程。
+      前端只要按 QuestionEvent 切分，就能还原出完整的对话历史。
+    """
+
+    type: Literal["question"] = "question"
+    text: str
+
+
 class ThinkEvent(Event):
     """模型的"思考"——它说的话，但还不是最终结论。
 
