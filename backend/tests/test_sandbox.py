@@ -93,3 +93,41 @@ def test_save_chart_records_chart_id(sb):
     )
     assert obs.ok
     assert obs.chart_id is not None
+
+
+def test_plot_uses_chinese_font():
+    """画图必须配中文字体 —— 否则图上所有中文都变成方块 ▯▯▯。
+
+    这是实际踩过的坑：matplotlib 默认字体 DejaVu Sans 不含中文字形，
+    标题、坐标轴标签、图例全变豆腐块，答辩时很难看。
+    """
+    import matplotlib
+    from matplotlib import font_manager
+
+    configured = matplotlib.rcParams["font.sans-serif"]
+    installed = {f.name for f in font_manager.fontManager.ttflist}
+    available = [f for f in configured if f in installed]
+
+    assert available, f"配置里没有任何已安装的字体：{configured}"
+
+    cjk_fonts = {"Microsoft YaHei", "SimHei", "SimSun", "Noto Sans SC", "Source Han Sans SC"}
+    assert cjk_fonts & set(available), (
+        f"没有可用的中文字体，图上会显示方块。已配置：{configured}"
+    )
+
+    # 负号也要关掉 unicode 版本，否则 -5 会显示成 ▯5
+    assert matplotlib.rcParams["axes.unicode_minus"] is False
+
+
+def test_chart_renders_with_chinese_title(sb):
+    """真的画一张带中文标题的图，确认不报错且文件生成。"""
+    obs = sb.run(
+        "import matplotlib.pyplot as plt\n"
+        "plt.bar(['东区','西区'], [1, 2])\n"
+        "plt.title('各门店销售额')\n"
+        "save_chart()"
+    )
+    assert obs.ok, obs.result
+    assert obs.chart_id is not None
+    png = sb.chart_dir / f"{obs.chart_id}.png"
+    assert png.exists() and png.stat().st_size > 1000

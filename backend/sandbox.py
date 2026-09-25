@@ -28,6 +28,21 @@ import matplotlib
 # ← 语法提示：这一行必须在 import pyplot **之前**执行。
 #   Agg 是"只出图、不开窗口"的后端；服务器上没有屏幕，用默认后端会报错。
 matplotlib.use("Agg")
+
+# ⚠️ 中文字体配置 —— 不配的话图上所有中文都会变成方块（豆腐块）。
+#
+# 原因：matplotlib 默认字体 DejaVu Sans **不含中文字形**。
+# 它按顺序找第一个装了的字体，所以列表里放几个常见中文名，谁在就用谁。
+matplotlib.rcParams["font.sans-serif"] = [
+    "Microsoft YaHei",   # Windows 自带，最稳
+    "SimHei",            # 黑体
+    "SimSun",            # 宋体
+    "Noto Sans SC",      # Linux / 部分环境
+    "DejaVu Sans",       # 兜底（没有中文，但不至于崩）
+]
+# 负号也是同理：默认用的是 U+2212，中文字体里大多没有这个字形，
+# 结果 -5 会显示成 ▯5。换成 ASCII 的连字符就好了。
+matplotlib.rcParams["axes.unicode_minus"] = False
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
