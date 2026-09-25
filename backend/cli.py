@@ -1,0 +1,91 @@
+"""命令行入口 —— 同一个 Agent 内核的第二种消费者。
+
+跑法：
+    python -m backend.cli data/sample_sales.csv "哪个月卖得最好？"
+
+**这个文件存在的意义，是证明"事件流解耦"是真的：**
+
+    内核产出事件  →  CLI 遍历事件，打印出来
+                  →  网页遍历事件，转成 SSE 推给浏览器
+                  →  测试遍历事件，断言顺序
+
+三种消费方式，内核代码一行不改。这个文件本身只有几十行，
+因为它唯一要做的事就是"把事件打印出来"。
+"""
+from __future__ import annotations
+
+import sys
+
+import pandas as pd
+
+from backend.agent import RunContext, run_analysis
+from backend.config import CHART_DIR, MAX_STEPS, load_dotenv
+from backend.events import (
+    AnswerEvent,
+    ObservationEvent,
+    StoppedEvent,
+    ThinkEvent,
+    ToolCallEvent,
+)
+from backend.llm import LLM
+from backend.sandbox import Sandbox
+from backend.tools import ToolContext
+
+ICONS = {
+    "think": "💭",
+    "tool_call": "🔧",
+    "observation": "📄",
+    "answer": "✅",
+    "error": "⚠️",
+    "stopped": "🛑",
+}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3:
+        print('用法：python -m backend.cli <数据文件.csv> "<你的问题>"')
+        return 2
+
+    load_dotenv()
+    path, question = argv[1], argv[2]
+    df = pd.read_csv(path)
+    print(f"数据集：{path}（{len(df)} 行）")
+    print(f"问题：{question}")
+    print("=" * 66)
+
+    ctx = RunContext(
+        session_id="cli",
+        tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, CHART_DIR)),
+        max_steps=MAX_STEPS,
+    )
+    llm = LLM()
+
+    # ↓↓↓ 唯一要做的事：遍历事件，打印 ↓↓↓
+    for event in run_analysis(question, llm, ctx):
+        icon = ICONS.get(event.type, "•")
+
+        if isinstance(event, ThinkEvent):
+            print(f"{icon} {event.text}")
+
+        elif isinstance(event, ToolCallEvent):
+            print(f"{icon} {event.tool}({event.args})")
+
+        elif isinstance(event, ObservationEvent):
+            mark = "ok" if event.ok else "FAIL"
+            print(f"{icon} [{mark}] {event.result.strip()[:600]}")
+            if event.chart_id:
+                print(f"   🖼  图表已生成：data/charts/{event.chart_id}.png")
+
+        elif isinstance(event, AnswerEvent):
+            print(f"\n{icon} {event.text}")
+
+        elif isinstance(event, StoppedEvent):
+            print(f"\n{icon} 已停止：{event.reason}")
+
+    print("\n" + "=" * 66)
+    print(f"[token] 输入 {llm.tokens_in} / 输出 {llm.tokens_out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
