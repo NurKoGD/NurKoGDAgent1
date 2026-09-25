@@ -1,5 +1,5 @@
 import { BarChart3, FolderOpen, PanelLeft, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import ChatPanel from './components/ChatPanel'
 import DataPreview from './components/DataPreview'
 import SessionList from './components/SessionList'
@@ -44,12 +44,63 @@ export default function App() {
     void refreshSessions()
   }, [refreshSessions])
 
-  /** 新建一个会话并用它。同一份数据可以有多个会话，互不干扰。 */
-  async function newSession() {
-    if (!dataset || creating) return
+  // ── 刷新页面后恢复上次的会话 ──────────────────────────────
+  //
+  // 为什么需要：dataset 是纯前端状态，一刷新就没了（会话列表却能从服务端拉回来）。
+  // 于是界面会出现错位 —— 列表里一堆历史会话，但「新建对话」按钮不见了，
+  // 因为按钮的显示条件依赖 dataset。
+  //
+  // 恢复策略：优先回到上次那个会话（记在 localStorage），
+  //          找不到就回到最近的一个。**刷新 = 回到原处**，符合直觉。
+  const restoredRef = useRef(false)
+  useEffect(() => {
+    if (restoredRef.current || sessions.length === 0) return
+    restoredRef.current = true
+
+    let last: string | null = null
+    try {
+      last = localStorage.getItem('lastSessionId')
+    } catch {
+      // 隐私模式 / 禁用存储时会抛异常 —— 用不了就算了，退回最近一个
+    }
+
+    const target =
+      (last && sessions.find((s) => s.id === last)) ??
+      sessions.find((s) => s.id === sessionId) ??
+      sessions[0]
+
+    if (!target) return
+    setSessionId(target.id)
+    void (async () => {
+      try {
+        const d = await getDataset(target.dataset_id)
+        setDataset({ id: d.dataset_id, name: d.name, schema: d.schema })
+      } catch {
+        /* 数据集没了 —— 会话还能看，只是没有数据预览 */
+      }
+    })()
+  }, [sessions, sessionId])
+
+  // 记住当前在哪个会话，供下次刷新恢复
+  useEffect(() => {
+    if (!sessionId) return
+    try {
+      localStorage.setItem('lastSessionId', sessionId)
+    } catch {
+      /* 存不了就算了 */
+    }
+  }, [sessionId])
+
+  /** 新建一个会话并用它。同一份数据可以有多个会话，互不干扰。
+   *
+   *  ⚠️ 数据集 id 从参数传进来，而不是直接读 dataset 状态。
+   *     因为刷新后 dataset 可能还在加载中 —— 那时按钮不该消失。
+   */
+  async function newSession(datasetId: string, title: string) {
+    if (creating) return
     setCreating(true)
     try {
-      const { session_id, session } = await createSession(dataset.id, dataset.name)
+      const { session_id, session } = await createSession(datasetId, title)
       // 后端把整行都返回了，直接插进去，不用再拉列表
       if (session) setSessions((prev) => [session, ...prev])
       setSessionId(session_id)
@@ -133,11 +184,20 @@ export default function App() {
     setSidebarOpen(false)
   }
 
+  // 「新建对话」要基于哪份数据？
+  // 依次尝试：当前加载的数据 → 当前会话用的 → 列表里最新的一个。
+  // 这样即使刷新后 dataset 还没拉回来（甚至拉失败了），按钮也不会凭空消失。
+  const currentSession = sessions.find((s) => s.id === sessionId)
+  const newBase =
+    (dataset ? { id: dataset.id, title: dataset.name } : null) ??
+    (currentSession ? { id: currentSession.dataset_id, title: currentSession.title } : null) ??
+    (sessions[0] ? { id: sessions[0].dataset_id, title: sessions[0].title } : null)
+
   const listProps = {
     sessions,
     currentId: sessionId,
     onPick: (s: Session) => void pickSession(s),
-    onNew: dataset ? () => void newSession() : undefined,
+    onNew: newBase ? () => void newSession(newBase.id, newBase.title) : undefined,
     onRename: (id: string, title: string) => void handleRename(id, title),
     onDelete: (id: string) => void handleDelete(id),
     creating,
