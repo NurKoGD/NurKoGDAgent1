@@ -186,27 +186,33 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
         onScroll={handleScroll}
         className="thin-scroll flex-1 overflow-y-auto px-4 py-5 sm:px-6"
       >
-        {loadingHistory && (
-          <div className="space-y-3" aria-busy="true" aria-label="正在载入历史">
-            <div className="skeleton h-9 w-40 rounded-lg" />
-            <div className="skeleton h-24 w-full rounded-xl" />
-          </div>
-        )}
+        {/* ⚠️ 限制阅读宽度并居中。
+            不限制的话，宽屏上一行文字能拉到 1300px+ ——
+            眼睛扫完一行要横跨整个屏幕，读起来非常累。
+            人眼舒适的行长大约 60-75 个字符，对应 768px 左右。 */}
+        <div className="mx-auto w-full max-w-3xl">
+          {loadingHistory && (
+            <div className="space-y-3" aria-busy="true" aria-label="正在载入历史">
+              <div className="skeleton h-9 w-40 rounded-lg" />
+              <div className="skeleton h-24 w-full rounded-xl" />
+            </div>
+          )}
 
-        {!loadingHistory && turns.length === 0 && <Examples onPick={submit} />}
+          {!loadingHistory && turns.length === 0 && <Examples onPick={submit} />}
 
-        {!loadingHistory &&
-          turns.map((t, i) => (
-            <TurnView
-              key={i}
-              turn={t}
-              isLast={i === turns.length - 1}
-              running={running}
-              onRetry={retry}
-            />
-          ))}
+          {!loadingHistory &&
+            turns.map((t, i) => (
+              <TurnView
+                key={i}
+                turn={t}
+                isLast={i === turns.length - 1}
+                running={running}
+                onRetry={retry}
+              />
+            ))}
 
-        <div className="h-1" />
+          <div className="h-1" />
+        </div>
       </div>
 
       {!atBottom && (
@@ -219,7 +225,9 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
         </button>
       )}
 
-      <div className="shrink-0 border-t border-slate-200 bg-white p-3 sm:p-4">
+      <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 sm:px-6 sm:py-4">
+        {/* 输入框和上面的对话列对齐 —— 宽度不一致会显得散 */}
+        <div className="mx-auto w-full max-w-3xl">
         {running && (
           <div className="mb-2.5">
             <RunningBar startedAt={startedAt || Date.now()} onStop={() => void stop()} />
@@ -253,6 +261,7 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
             <span className="hidden sm:inline">发送</span>
           </button>
         </form>
+        </div>
       </div>
     </div>
   )

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ChatPanel from './components/ChatPanel'
 import DataPreview from './components/DataPreview'
 import NoSession from './components/NoSession'
+import ResizeHandle from './components/ResizeHandle'
 import SessionList from './components/SessionList'
 import Uploader from './components/Uploader'
 import {
@@ -32,6 +33,25 @@ export default function App() {
   //    App 建完之后只能让 SessionList 重新拉一遍才看得到 —— 慢半拍。
   //    列表归上层，任何一方改动都能立刻反映到界面上。
   const [sessions, setSessions] = useState<Session[]>([])
+
+  // 侧栏宽度。记在 localStorage 里 —— 这是典型的"每个浏览器各存各的"，
+  // 不该存后端（换个设备本来就该是默认宽度）。
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem('sidebarWidth'))
+      return Number.isFinite(v) && v >= 180 && v <= 420 ? v : 224
+    } catch {
+      return 224
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sidebarWidth', String(sidebarWidth))
+    } catch {
+      /* 存不了就算了 */
+    }
+  }, [sidebarWidth])
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -239,9 +259,16 @@ export default function App() {
       </header>
 
       <main className="flex min-h-0 flex-1">
-        <aside className="hidden w-56 shrink-0 border-r border-slate-200 bg-white lg:block">
+        {/* 宽屏侧栏：宽度可拖拽，记在 localStorage 里（下次打开还是你调好的宽度） */}
+        <aside
+          className="hidden shrink-0 bg-white lg:block"
+          style={{ width: sidebarWidth }}
+        >
           <SessionList {...listProps} />
         </aside>
+        <div className="hidden lg:block">
+          <ResizeHandle width={sidebarWidth} onWidth={setSidebarWidth} />
+        </div>
 
         {sidebarOpen && (
           <>
