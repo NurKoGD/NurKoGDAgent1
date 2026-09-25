@@ -67,7 +67,8 @@ export default function SessionList({
   }
 
   return (
-    <div className="flex h-full flex-col">
+    // w-full + min-w-0：侧栏被拖窄时，内容跟着收缩而不是把父容器撑开
+    <div className="flex h-full w-full min-w-0 flex-col">
       {onNew && (
         <div className="shrink-0 border-b border-slate-200 p-2.5">
           <button
@@ -95,7 +96,8 @@ export default function SessionList({
           <p className="text-xs text-slate-400">还没有记录</p>
         </div>
       ) : (
-        <ul className="thin-scroll flex-1 overflow-y-auto py-1">
+        {/* overflow-x-hidden：只让列表竖向滚，不要出现横向滚动条 */}
+        <ul className="thin-scroll flex-1 overflow-x-hidden overflow-y-auto py-1">
           {sessions.map((s) => {
             const active = s.id === currentId
 

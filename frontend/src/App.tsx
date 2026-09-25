@@ -259,16 +259,18 @@ export default function App() {
       </header>
 
       <main className="flex min-h-0 flex-1">
-        {/* 宽屏侧栏：宽度可拖拽，记在 localStorage 里（下次打开还是你调好的宽度） */}
+        {/* 宽屏侧栏：宽度可拖拽，记在 localStorage 里（下次打开还是你调好的宽度）
+            overflow-hidden 防止内容被压窄时溢出到主区域 */}
         <aside
-          className="hidden shrink-0 bg-white lg:block"
+          className="hidden shrink-0 overflow-hidden bg-white lg:block"
           style={{ width: sidebarWidth }}
         >
           <SessionList {...listProps} />
         </aside>
-        <div className="hidden lg:block">
-          <ResizeHandle width={sidebarWidth} onWidth={setSidebarWidth} />
-        </div>
+
+        {/* ⚠️ 拖拽手柄必须是 main 的**直接子元素** —— 见 ResizeHandle 里的说明。
+            外面套一层 div 会让它的高度退化成 0。 */}
+        <ResizeHandle width={sidebarWidth} onWidth={setSidebarWidth} />
 
         {sidebarOpen && (
           <>

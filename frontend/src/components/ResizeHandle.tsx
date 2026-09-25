@@ -10,11 +10,23 @@ interface Props {
 /**
  * 侧栏的拖拽调整手柄。
  *
- * 无障碍考虑（不能只支持鼠标拖）：
- *   · role="separator" + aria-orientation —— 屏幕阅读器知道这是什么
- *   · tabIndex=0 —— 键盘能聚焦到
- *   · 左右方向键调整宽度 —— 键盘用户也能改
- *   · aria-valuenow/min/max —— 报出当前宽度
+ * ⚠️ 两个必须注意的地方（都踩过）：
+ *
+ * ① **必须 `self-stretch`（或 h-full），高度不能是 auto。**
+ *    这个组件是 main（flex 容器）的**直接子元素**，才会被拉伸到满高。
+ *    如果外面再套一层普通 div，里层高度会退化成 auto，
+ *    而内容又是绝对定位的 —— 结果高度变成 0：
+ *      · 可点击区域几乎不存在
+ *      · top-1/2 参照的是 0 高度，那根线会跑到顶端并上下溢出
+ *    所以这里绝对不能包一层 wrapper。
+ *
+ * ② **视觉线要细，可点击区域要宽。**
+ *    只给 1px 宽的话根本抓不住；但做成 10px 的粗线又难看。
+ *    做法：元素本身 1px，里面用绝对定位铺一层左右各外扩 4px 的透明区域。
+ *
+ * 无障碍：
+ *   role="separator" + aria-orientation + tabIndex + 方向键调整 ——
+ *   拖拽不能只支持鼠标，否则键盘用户永远改不了宽度。
  */
 export default function ResizeHandle({ width, onWidth, min = 180, max = 420 }: Props) {
   const dragging = useRef(false)
@@ -37,9 +49,11 @@ export default function ResizeHandle({ width, onWidth, min = 180, max = 420 }: P
     }
     document.addEventListener('pointermove', move)
     document.addEventListener('pointerup', up)
+    document.addEventListener('pointercancel', up)
     return () => {
       document.removeEventListener('pointermove', move)
       document.removeEventListener('pointerup', up)
+      document.removeEventListener('pointercancel', up)
     }
   }, [clamp, onWidth])
 
@@ -57,7 +71,7 @@ export default function ResizeHandle({ width, onWidth, min = 180, max = 420 }: P
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整侧栏宽度"
+      aria-label="调整侧栏宽度，可用左右方向键"
       aria-valuenow={width}
       aria-valuemin={min}
       aria-valuemax={max}
@@ -73,11 +87,16 @@ export default function ResizeHandle({ width, onWidth, min = 180, max = 420 }: P
           onWidth(clamp(width + 16))
         }
       }}
-      className="group relative w-1 shrink-0 cursor-col-resize bg-transparent transition hover:bg-slate-200 focus:bg-slate-300"
+      // 关键：h-full 保证它是满高的。外面**不要**再包 wrapper。
+      className="group relative hidden h-full w-px shrink-0 cursor-col-resize bg-slate-200 transition focus:bg-slate-400 lg:block"
     >
-      {/* 视觉提示：中间一条细线，悬停时变明显 */}
+      {/* 扩大可点击区域：视觉上 1px，实际左右各外扩 4px（共 9px 宽）。
+          它盖在侧栏/对话区边缘各 4px 上，这是通行做法 —— 4px 的干扰可忽略。 */}
+      <span className="absolute inset-y-0 -right-1 -left-1" aria-hidden />
+
+      {/* 悬停/聚焦时的那根"抓手"：竖直居中的一小段 */}
       <span
-        className="absolute top-1/2 left-1/2 h-8 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-300 transition group-hover:bg-slate-500 group-focus:bg-slate-600"
+        className="pointer-events-none absolute top-1/2 left-1/2 h-10 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-300 opacity-0 transition group-hover:opacity-100 group-focus:opacity-100"
         aria-hidden
       />
     </div>
