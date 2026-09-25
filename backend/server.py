@@ -1,0 +1,245 @@
+"""FastAPI 接口层 —— 把 Agent 内核接到网页上。
+
+**注意这一层的设计取向**：它非常薄。
+它不做任何"聪明"的事，只做三件事：
+  ① 收 HTTP 请求，转成对下层模块的调用
+  ② 把 Agent 产出的事件**写进数据库**
+  ③ 让浏览器能**从数据库里把事件读出去**
+
+为什么不让 Agent 直接把事件推给浏览器？
+  那样的话断线就丢数据了。走数据库，前端重连时带上最后收到的 seq，
+  服务端就能把缺的补上 —— 这就是 SSE 端点那个 `after` 参数的用途。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from backend import config
+
+# ⚠️ 这些必须是**本模块的全局名**（不能写成 config.DATA_DIR 直接引用），
+#    因为测试会用 monkeypatch 换掉它们。详见 tests/test_server.py
+DATA_DIR = config.DATA_DIR
+CHART_DIR = config.CHART_DIR
+DB_PATH = config.DB_PATH
+MAX_STEPS = config.MAX_STEPS
+
+from backend.agent import RunContext, run_analysis  # noqa: E402
+from backend.data_service import extract_schema, load_dataframe, save_upload  # noqa: E402
+from backend.events import ErrorEvent  # noqa: E402
+from backend.llm import LLM  # noqa: E402
+from backend.sandbox import Sandbox  # noqa: E402
+from backend.store import Store  # noqa: E402
+from backend.tools import ToolContext  # noqa: E402
+
+config.load_dotenv()
+
+app = FastAPI(title="数据分析 Agent")
+
+_store: Store | None = None
+
+
+def get_store() -> Store:
+    """单例。整个进程共用一个数据库连接。"""
+    global _store
+    if _store is None:
+        _store = Store(DB_PATH)
+    return _store
+
+
+def reset_state_for_tests() -> None:
+    """测试用：清掉单例，好让 monkeypatch 的路径生效。"""
+    global _store
+    if _store is not None:
+        _store.close()
+    _store = None
+
+
+# ══════════════════════════════════════════════════════════════
+# 请求体模型 —— 让 FastAPI 自动校验入参
+# ══════════════════════════════════════════════════════════════
+
+
+class SessionIn(BaseModel):
+    dataset_id: str
+    title: str = "新会话"
+
+
+class AskIn(BaseModel):
+    question: str
+
+
+# ══════════════════════════════════════════════════════════════
+# 数据与会话
+# ══════════════════════════════════════════════════════════════
+
+
+@app.post("/api/datasets")
+async def upload_dataset(file: UploadFile):
+    """接收上传的文件 → 落盘 → 提取结构 → 入库。"""
+    content = await file.read()
+    filename = file.filename or "upload.csv"
+
+    path = save_upload(content, filename, DATA_DIR)
+    df = load_dataframe(path)
+    schema = extract_schema(df)
+
+    name = Path(filename).stem
+    dataset_id = get_store().create_dataset(
+        name=name, filename=filename, schema=schema, storage_path=str(path)
+    )
+    return {"dataset_id": dataset_id, "name": name, "schema": schema}
+
+
+@app.post("/api/sessions")
+async def create_session(body: SessionIn):
+    if get_store().get_dataset(body.dataset_id) is None:
+        raise HTTPException(404, "dataset not found")
+    return {"session_id": get_store().create_session(body.dataset_id, body.title)}
+
+
+@app.get("/api/sessions")
+async def list_sessions():
+    return get_store().list_sessions()
+
+
+# ══════════════════════════════════════════════════════════════
+# 提问 —— 启动后台任务
+# ══════════════════════════════════════════════════════════════
+
+
+@app.post("/api/sessions/{sid}/ask")
+async def ask(sid: str, body: AskIn, background: BackgroundTasks):
+    """立刻返回，Agent 在后台线程里跑，结果通过事件流推给前端。
+
+    为什么要"立刻返回"？
+      Agent 跑一次要好几秒到几十秒。如果这个接口等它跑完再返回，
+      前端会一直转圈，而且看不到中间过程。
+      所以：**立刻返回"已开始"，然后前端去 /stream 看进展**。
+    """
+    store = get_store()
+    session = store.get_session(sid)
+    if session is None:
+        raise HTTPException(404, "session not found")
+
+    store.add_message(sid, "user", body.question)
+    background.add_task(_run_agent, sid, session["dataset_id"], body.question)
+    return {"ok": True}
+
+
+def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
+    """在后台线程里跑 Agent，把每条事件写进数据库。
+
+    ⚠️ 这个函数里的任何异常都必须被捕获 ——
+      后台线程里抛异常不会让请求失败，只会静默死掉，非常难查。
+    """
+    store = get_store()
+    ds = store.get_dataset(dataset_id)
+    if ds is None:
+        return
+
+    df = load_dataframe(ds["storage_path"])
+    ctx = RunContext(
+        session_id=session_id,
+        tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, CHART_DIR)),
+        max_steps=MAX_STEPS,
+    )
+
+    try:
+        for event in run_analysis(question, LLM(), ctx):
+            store.record_event(event)
+
+            # 出图了就把图表记录存下来，前端才能通过 /api/charts/{id} 取到
+            chart_id = getattr(event, "chart_id", None)
+            if chart_id:
+                store.add_chart(
+                    session_id, chart_id, str(Path(CHART_DIR) / f"{chart_id}.png")
+                )
+
+            # 结论也存一份到消息表，方便以后查看历史
+            text = getattr(event, "text", None)
+            if event.type == "answer" and text:
+                store.add_message(session_id, "assistant", text)
+
+    except Exception as exc:
+        # 兜底：把异常也变成一条事件存下来，前端能看到而不是默默失败
+        err = ErrorEvent(
+            seq=ctx.next_seq(),
+            session_id=session_id,
+            scope="agent",
+            message=repr(exc),
+            recoverable=False,
+        )
+        store.record_event(err)
+
+
+# ══════════════════════════════════════════════════════════════
+# 事件流
+# ══════════════════════════════════════════════════════════════
+
+
+@app.get("/api/sessions/{sid}/events")
+async def list_events(sid: str, after: int = 0):
+    """一次性取历史事件（不走 SSE）。用于刷新页面后回填。"""
+    return get_store().list_events(sid, after_seq=after)
+
+
+@app.get("/api/sessions/{sid}/stream")
+async def stream(sid: str, request: Request):
+    """SSE 端点：持续把新事件推给浏览器。
+
+    做法是**轮询数据库**（每 0.25 秒查一次有没有新的 seq）。
+
+    为什么不用内存队列？因为队列里的东西断线就丢了。
+    走数据库的话，前端重连时带上 Last-Event-ID，就能接着上次的位置继续读。
+    """
+    store = get_store()
+
+    async def gen():
+        # 前端重连时会自动带上这个头，值是最后收到的事件 seq
+        last = int(request.headers.get("last-event-id") or 0)
+        deadline = time.time() + 600          # 最长推 10 分钟，防止连接泄漏
+
+        while time.time() < deadline:
+            if await request.is_disconnected():
+                return
+
+            for row in store.list_events(sid, after_seq=last):
+                last = row["seq"]
+                yield (
+                    f"id: {last}\n"
+                    f"event: {row['type']}\n"
+                    f"data: {json.dumps(row['payload'], ensure_ascii=False)}\n\n"
+                )
+                if row["type"] in {"answer", "stopped", "error"}:
+                    # 这三种事件意味着这一轮结束了
+                    yield "event: done\ndata: {}\n\n"
+                    return
+
+            await asyncio.sleep(0.25)      # 让出控制权，别把 CPU 占满
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        # X-Accel-Buffering: no —— 防止反向代理缓冲，否则流式就没意义了
+    )
+
+
+# ══════════════════════════════════════════════════════════════
+# 图表
+# ══════════════════════════════════════════════════════════════
+
+
+@app.get("/api/charts/{chart_id}")
+async def get_chart(chart_id: str):
+    row = get_store().get_chart(chart_id)
+    if row is None or not Path(row["file_path"]).exists():
+        raise HTTPException(404, "chart not found")
+    return FileResponse(row["file_path"], media_type="image/png")
