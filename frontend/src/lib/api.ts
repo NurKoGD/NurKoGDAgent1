@@ -54,6 +54,17 @@ export function ask(sessionId: string, question: string) {
   }).then((r) => check<{ ok: boolean }>(r))
 }
 
+/** 请求停止当前这一轮分析。
+ *
+ * 注意是"请求" —— Agent 在下一步的间隙才会退出，不是立刻。
+ * 这是刻意的折中：真正的中断要杀线程，代价大得多。
+ */
+export function stopAnalysis(sessionId: string) {
+  return fetch(`/api/sessions/${sessionId}/stop`, { method: 'POST' }).then((r) =>
+    check<{ ok: boolean }>(r),
+  )
+}
+
 /** 事件流地址。
  *
  * after = 从哪个 seq 之后开始推。

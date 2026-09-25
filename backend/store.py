@@ -120,6 +120,27 @@ class Store:
             ).fetchone()
         return dict(row) if row else None
 
+    def update_session_title(self, session_id: str, title: str) -> None:
+        """改会话标题。
+
+        用途：建会话时标题就是数据集名，于是列表里全是「sample_sales」，
+        完全分不清哪次是哪次。第一次提问后把标题换成问题，一眼就能认。
+        """
+        with self._lock:
+            self.conn.execute(
+                "UPDATE session SET title=? WHERE id=?", (title, session_id)
+            )
+            self.conn.commit()
+
+    def count_user_messages(self, session_id: str) -> int:
+        """这个会话里用户问过几次。用来判断"是不是第一次提问"。"""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) AS c FROM message WHERE session_id=? AND role='user'",
+                (session_id,),
+            ).fetchone()
+        return int(row["c"])
+
     # ── message ─────────────────────────────────────────────
     def add_message(self, session_id: str, role: str, content: str) -> str:
         mid = _uid()

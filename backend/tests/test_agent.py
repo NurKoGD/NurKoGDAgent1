@@ -171,3 +171,44 @@ def test_max_seq_is_per_session(tmp_path):
     assert store.max_seq(s1) == 7
     assert store.max_seq(s2) == 0        # 另一个会话不受影响
     store.close()
+
+
+def test_stop_request_exits_loop_early(ctx):
+    """用户点「停止」后，循环在下一步就退出，产出 StoppedEvent(reason='user')。
+
+    模拟真实场景：用户看到第一步跑出来了，点停止。
+    """
+    ctx.max_steps = 10
+    stop = {"v": False}
+    ctx.should_stop = lambda: stop["v"]
+
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id=f"c{i}", name="inspect_data", args={})])
+        for i in range(10)
+    ])
+
+    events = []
+    for ev in run_analysis("问题", llm, ctx):
+        events.append(ev)
+        stop["v"] = True      # 看到第一个事件就点停止
+
+    assert isinstance(events[-1], StoppedEvent)
+    assert events[-1].reason == "user"
+    # 应该很早就停了，而不是跑满 10 步
+    assert sum(1 for e in events if isinstance(e, ToolCallEvent)) <= 2
+
+
+def test_no_should_stop_means_never_stops(ctx):
+    """没设 should_stop 时不应该崩，也不该提前退出。"""
+    ctx.max_steps = 3
+    assert ctx.should_stop is None
+    assert ctx.stop_requested() is False
+
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(id=f"c{i}", name="inspect_data", args={})])
+        for i in range(10)
+    ])
+    events = list(run_analysis("问题", llm, ctx))
+    # 跑满 max_steps 才停，原因是步数超限而不是用户请求
+    assert isinstance(events[-1], StoppedEvent)
+    assert events[-1].reason == "max_steps"

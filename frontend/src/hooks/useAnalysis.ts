@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ask, streamUrl } from '../lib/api'
+import { ask, stopAnalysis, streamUrl } from '../lib/api'
 
 /** 后端产出的事件。字段和后端 backend/events.py 里的一一对应。 */
 export interface AgentEvent {
   seq: number
   type: 'think' | 'tool_call' | 'observation' | 'answer' | 'error' | 'stopped'
+  ts?: string // 后端给的时间戳，用来算耗时
   text?: string
   tool?: string
   args?: Record<string, unknown>
@@ -160,5 +161,27 @@ export function useAnalysis(sessionId: string | null) {
     [sessionId, running, closeStream],
   )
 
-  return { turns, events, running, connected, loadingHistory, send }
+  /** 请求停止。不立刻关流 —— 等服务端把 stopped 事件推过来再关，
+   *  这样前端能看到"已停止"这一步，而不是界面突然静默。 */
+  const stop = useCallback(async () => {
+    if (!sessionId || !running) return
+    try {
+      await stopAnalysis(sessionId)
+    } catch {
+      // 停止请求失败也要关掉连接，否则界面会一直转圈
+      setRunning(false)
+      closeStream()
+    }
+  }, [sessionId, running, closeStream])
+
+  /** 把上一轮的错误清掉，好让用户重试 */
+  const retry = useCallback(
+    (question: string) => {
+      setTurns((prev) => prev.slice(0, -1)) // 去掉失败的那一轮
+      void send(question)
+    },
+    [send],
+  )
+
+  return { turns, events, running, connected, loadingHistory, send, stop, retry }
 }

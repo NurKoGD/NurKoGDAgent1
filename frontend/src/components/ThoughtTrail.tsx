@@ -1,70 +1,158 @@
+import {
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  CircleStop,
+  FileText,
+  Lightbulb,
+  Wrench,
+  XCircle,
+} from 'lucide-react'
+import { useState } from 'react'
 import type { AgentEvent } from '../hooks/useAnalysis'
 import { chartUrl } from '../lib/api'
 
-/** 单条事件怎么显示。每种事件类型长得不一样。 */
-function EventRow({ ev }: { ev: AgentEvent }) {
-  switch (ev.type) {
-    case 'think':
-      return (
-        <div className="text-slate-600">
-          <span className="mr-1">💭</span>
-          {ev.text}
-        </div>
-      )
+/** 每种事件长什么样：图标 + 颜色 + 标签。 */
+const STYLES = {
+  think: { Icon: Lightbulb, label: '思考', cls: 'text-think', dot: 'bg-slate-100 text-slate-600' },
+  tool_call: { Icon: Wrench, label: '调用工具', cls: 'text-tool', dot: 'bg-blue-50 text-blue-700' },
+  observation: { Icon: FileText, label: '执行结果', cls: 'text-slate-700', dot: 'bg-slate-100 text-slate-600' },
+  error: { Icon: CircleAlert, label: '错误', cls: 'text-danger', dot: 'bg-red-50 text-red-700' },
+  stopped: { Icon: CircleStop, label: '已停止', cls: 'text-warn', dot: 'bg-amber-50 text-amber-700' },
+  answer: { Icon: CircleCheck, label: '结论', cls: 'text-ok', dot: 'bg-teal-50 text-teal-700' },
+} as const
 
-    case 'tool_call':
-      return (
-        <div className="text-blue-700">
-          <span className="mr-1">🔧</span>
-          <span className="font-mono text-[13px]">{ev.tool}</span>
-          {ev.args && Object.keys(ev.args).length > 0 && (
-            <pre className="mt-1 ml-5 text-xs bg-slate-100 rounded p-2 overflow-x-auto whitespace-pre-wrap">
-              {JSON.stringify(ev.args, null, 2)}
-            </pre>
+/** 长文本默认折叠 —— 否则一次搜索结果就把页面撑爆了。 */
+function Collapsible({
+  text,
+  limit = 420,
+  tone = 'neutral',
+}: {
+  text: string
+  limit?: number
+  tone?: 'neutral' | 'error'
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const needCollapse = text.length > limit
+  const shown = expanded || !needCollapse ? text : text.slice(0, limit) + '…'
+
+  return (
+    <div>
+      <pre
+        className={`thin-scroll mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-2 font-mono text-[12.5px] leading-relaxed ${
+          tone === 'error'
+            ? 'border-red-200 bg-red-50/70 text-red-900'
+            : 'border-slate-200 bg-slate-50 text-slate-700'
+        }`}
+      >
+        {shown}
+      </pre>
+      {needCollapse && (
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1 text-xs text-slate-500 transition hover:text-slate-800"
+        >
+          {expanded ? '收起' : `展开全部（${text.length} 字符）`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
+  const style = STYLES[ev.type as keyof typeof STYLES] ?? STYLES.think
+  const { Icon } = style
+
+  // 执行失败时换成红色图标，一眼能看出哪一步错了
+  const Failed = ev.type === 'observation' && ev.ok === false
+
+  return (
+    <li className="relative pl-9">
+      {/* 时间线的竖线 —— 最后一条不画，避免悬空 */}
+      {!last && (
+        <span className="absolute left-[11px] top-7 bottom-[-14px] w-px bg-slate-200" aria-hidden />
+      )}
+
+      {/* 节点圆点 */}
+      <span
+        className={`absolute left-0 top-0.5 grid size-[23px] place-items-center rounded-full ring-1 ring-inset ${
+          Failed ? 'bg-red-50 text-red-700 ring-red-200' : `${style.dot} ring-black/5`
+        }`}
+        aria-hidden
+      >
+        {Failed ? <XCircle size={13} /> : <Icon size={13} />}
+      </span>
+
+      <div className="min-w-0 pb-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className={`text-xs font-medium ${Failed ? 'text-red-700' : style.cls}`}>
+            {Failed ? '执行失败' : style.label}
+          </span>
+          {ev.type === 'tool_call' && (
+            <code className="font-mono text-[12.5px] text-slate-800">{ev.tool}</code>
           )}
         </div>
-      )
 
-    case 'observation':
-      return (
-        <div className={ev.ok ? 'text-slate-600' : 'text-red-700'}>
-          <span className="mr-1">📄</span>
-          <span className="text-xs">{ev.ok ? '执行成功' : '执行报错'}</span>
-          <pre
-            className={`mt-1 ml-5 text-xs rounded p-2 max-h-56 overflow-auto whitespace-pre-wrap ${
-              ev.ok ? 'bg-slate-100' : 'bg-red-50'
-            }`}
-          >
-            {ev.result}
-          </pre>
-          {ev.chart_id && (
-            <img
-              src={chartUrl(ev.chart_id)}
-              alt="分析图表"
-              className="mt-2 ml-5 max-w-sm rounded border bg-white"
-            />
-          )}
-        </div>
-      )
+        {/* 各类型的正文 */}
+        {ev.type === 'think' && (
+          <p className={`mt-0.5 text-sm leading-relaxed ${style.cls}`}>{ev.text}</p>
+        )}
 
-    case 'error':
-      return <div className="text-red-700">⚠️ {ev.message}</div>
+        {ev.type === 'tool_call' && ev.args && Object.keys(ev.args).length > 0 && (
+          <Collapsible
+            text={
+              typeof ev.args.code === 'string'
+                ? String(ev.args.code)
+                : JSON.stringify(ev.args, null, 2)
+            }
+          />
+        )}
 
-    case 'stopped':
-      return <div className="text-amber-700">🛑 已停止：{ev.reason}</div>
+        {ev.type === 'observation' && ev.result && (
+          <>
+            <Collapsible text={ev.result} tone={Failed ? 'error' : 'neutral'} />
+            {ev.chart_id && (
+              <a
+                href={chartUrl(ev.chart_id)}
+                target="_blank"
+                rel="noreferrer"
+                className="group mt-2 inline-block"
+                title="点击查看原图"
+              >
+                <img
+                  src={chartUrl(ev.chart_id)}
+                  alt="分析图表"
+                  className="max-w-sm rounded-lg border border-slate-200 bg-white transition group-hover:border-slate-400 group-hover:shadow-sm"
+                />
+                <span className="mt-1 block text-xs text-slate-500 group-hover:text-slate-800">
+                  点击查看原图 ↗
+                </span>
+              </a>
+            )}
+          </>
+        )}
 
-    default:
-      return null // answer 单独渲染成结论气泡，不在这里显示
-  }
+        {ev.type === 'error' && <p className="mt-0.5 text-sm">{ev.message}</p>}
+        {ev.type === 'stopped' && <p className="mt-0.5 text-sm">原因：{ev.reason}</p>}
+      </div>
+    </li>
+  )
+}
+
+/** 从事件时间戳算总耗时。有 start/end 才显示。 */
+function duration(events: AgentEvent[]): string | null {
+  const ts = events.map((e) => e.ts).filter(Boolean) as string[]
+  if (ts.length < 2) return null
+  const ms = new Date(ts[ts.length - 1]).getTime() - new Date(ts[0]).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return null
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
 }
 
 /**
- * 思考链。
+ * 思考链 —— 本项目的招牌界面。
  *
- * 这是本项目的**招牌界面** —— 用户能看见 Agent 每一步在想什么、
- * 写了什么代码、报了什么错、怎么改的。
- *
- * 产品上的意义：别的工具只给你结论，这个工具给你"结论是怎么来的"。
+ * 用户能看见 Agent 每一步在想什么、写了什么代码、报了什么错、怎么改的。
+ * 产品意义：别的工具只给结论，这个工具给"结论是怎么来的"。
  */
 export default function ThoughtTrail({
   events,
@@ -73,24 +161,49 @@ export default function ThoughtTrail({
   events: AgentEvent[]
   defaultOpen?: boolean
 }) {
-  const trail = events.filter((e) => e.type !== 'answer')
-  if (trail.length === 0) return null
+  // ⚠️ 用内部 state 而不是受控的 open 属性。
+  //    之前写成 <details open={running}>，run 一结束就被强制折叠 ——
+  //    用户正看着，它啪一下收起来了。
+  const [open, setOpen] = useState(defaultOpen)
+  const steps = events.filter((e) => e.type !== 'answer')
+  if (steps.length === 0) return null
+
+  const took = duration(steps)
 
   return (
-    <details
-      open={defaultOpen}
-      className="my-2 rounded-lg border border-slate-200 bg-slate-50/80"
+    <section
+      className="my-2.5 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      aria-label="Agent 思考过程"
     >
-      <summary className="cursor-pointer select-none px-3 py-2 text-sm text-slate-500">
-        思考过程（{trail.length} 步）
-      </summary>
-      <div className="space-y-2 px-3 pb-3 text-sm">
-        {trail.map((e) => (
-          <div key={e.seq} className="event-row">
-            <EventRow ev={e} />
-          </div>
-        ))}
-      </div>
-    </details>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
+      >
+        <span className="text-xs font-medium text-slate-600">思考过程</span>
+        <span className="text-xs text-slate-400">·</span>
+        <span className="text-xs text-slate-500">{steps.length} 步</span>
+        {took && (
+          <>
+            <span className="text-xs text-slate-400">·</span>
+            <span className="text-xs text-slate-500">{took}</span>
+          </>
+        )}
+        <ChevronDown
+          size={15}
+          className={`ml-auto text-slate-400 transition-transform ${open ? '' : '-rotate-90'}`}
+          aria-hidden
+        />
+      </button>
+
+      {open && (
+        /* aria-live：新事件出现时屏幕阅读器会播报，而不是默默变化 */
+        <ol className="thin-scroll max-h-[32rem] space-y-3.5 overflow-y-auto px-3.5 pb-3.5" aria-live="polite">
+          {steps.map((ev, i) => (
+            <Step key={ev.seq} ev={ev} last={i === steps.length - 1} />
+          ))}
+        </ol>
+      )}
+    </section>
   )
 }

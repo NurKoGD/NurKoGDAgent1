@@ -22,7 +22,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -91,10 +91,24 @@ class RunContext:
     #    调用方（server.py）用 store.max_seq(session_id) 取这个值。
     seq: int = 0
 
+    # 用户点「停止」时，这个函数会返回 True，循环下一轮就退出。
+    #
+    # ⚠️ 为什么是"函数"而不是"布尔值"：
+    #    布尔值在构造时就被复制了，之后外面改了里面也看不到。
+    #    传函数进去，循环每次调用它，才能读到最新的状态。
+    #
+    # ⚠️ 检查时机是"每一步之间"，所以如果某一步（比如一次很慢的代码执行）
+    #    正在跑，停止不会立刻生效，要等这一步结束。这是可接受的折中 ——
+    #    真正的中断需要 kill 线程，代价大得多。
+    should_stop: Callable[[], bool] | None = None
+
     def next_seq(self) -> int:
         """领下一个序号。每次加 1。"""
         self.seq += 1
         return self.seq
+
+    def stop_requested(self) -> bool:
+        return bool(self.should_stop and self.should_stop())
 
 
 def _make_event(cls, ctx: RunContext, **kwargs) -> Event:
@@ -146,6 +160,11 @@ def run_analysis(
     ]
 
     for _ in range(ctx.max_steps):
+        # 用户点了「停止」→ 立刻收手，别再烧 token
+        if ctx.stop_requested():
+            yield _make_event(StoppedEvent, ctx, reason="user")
+            return
+
         reply: Reply = llm.chat(messages, tools=TOOL_SCHEMAS)
 
         # ─────────────────────────────────────────────────────
@@ -193,6 +212,12 @@ def run_analysis(
 
         # 模型这一步可能一次请求调好几个工具，所以要遍历
         for call in reply.tool_calls:
+            # 每个工具执行前也检查一次 —— 模型一次可能要调好几个工具，
+            # 每个之间都给一次"踩刹车"的机会
+            if ctx.stop_requested():
+                yield _make_event(StoppedEvent, ctx, reason="user")
+                return
+
             yield _make_event(ToolCallEvent, ctx, tool=call.name, args=call.args)
 
             # ─────────────────────────────────────────────────

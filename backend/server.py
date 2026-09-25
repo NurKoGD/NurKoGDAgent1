@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -59,6 +60,33 @@ def reset_state_for_tests() -> None:
     if _store is not None:
         _store.close()
     _store = None
+    with _cancel_lock:
+        _cancel.clear()
+
+
+# ── 取消机制 ────────────────────────────────────────────────
+# 用户点「停止」时，Agent 跑在后台线程里，没法直接杀。
+# 所以用一个"旗标"：/stop 把旗标立起来，Agent 循环每轮检查一次。
+#
+# 为什么不用 Event 之类的高级玩意？—— 一个布尔值够了，
+# 而且调试时能一眼看懂现在是什么状态。
+_cancel: dict[str, bool] = {}
+_cancel_lock = threading.Lock()
+
+
+def request_stop(session_id: str) -> None:
+    with _cancel_lock:
+        _cancel[session_id] = True
+
+
+def clear_stop(session_id: str) -> None:
+    with _cancel_lock:
+        _cancel.pop(session_id, None)
+
+
+def stop_requested(session_id: str) -> bool:
+    with _cancel_lock:
+        return _cancel.get(session_id, False)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -129,7 +157,28 @@ async def ask(sid: str, body: AskIn, background: BackgroundTasks):
         raise HTTPException(404, "session not found")
 
     store.add_message(sid, "user", body.question)
+
+    # 第一次提问时，把会话标题改成这个问题。
+    # 否则列表里全是数据集名（「sample_sales」「sample_sales」…），根本分不清。
+    if store.count_user_messages(sid) == 1:
+        store.update_session_title(sid, body.question.strip()[:40])
+
+    # 新一轮开始，先把上一轮可能残留的停止旗标清掉
+    clear_stop(sid)
     background.add_task(_run_agent, sid, session["dataset_id"], body.question)
+    return {"ok": True}
+
+
+@app.post("/api/sessions/{sid}/stop")
+async def stop(sid: str):
+    """请求停止这一轮分析。
+
+    注意是"请求" —— Agent 在下一步的间隙才会真正退出，
+    不是立刻中断。原因见 agent.py 里 should_stop 的注释。
+    """
+    if get_store().get_session(sid) is None:
+        raise HTTPException(404, "session not found")
+    request_stop(sid)
     return {"ok": True}
 
 
@@ -152,6 +201,8 @@ def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
         # ⚠️ 接着上次的序号往下发，不能从 1 重来。
         #    同一个会话可以被问很多次，序号撞车会让前端收不到新事件。
         seq=store.max_seq(session_id),
+        # 用户点「停止」时这个函数返回 True，循环下一轮就退出
+        should_stop=lambda: stop_requested(session_id),
     )
 
     try:

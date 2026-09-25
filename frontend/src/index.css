@@ -1,11 +1,135 @@
 @import "tailwindcss";
 
-/* SSE 推送的事件渲染时有个小动画，让"思考链一行行长出来"更明显 */
-@keyframes fade-in-up {
-  from { opacity: 0; transform: translateY(4px); }
+/* ══════════════════════════════════════════════════════════════
+   设计令牌
+   为什么用 CSS 变量而不是到处写 Tailwind 类？
+     ① 改主题只改这一处
+     ② 组件里用语义名（--color-think）而不是颜色名（slate-600），
+        以后换配色不用满项目找
+   ══════════════════════════════════════════════════════════════ */
+
+/* Tailwind 4 用 @theme 定义令牌 —— 这样会自动生成对应工具类：
+     --color-brand  →  text-brand / bg-brand / border-brand
+   写 :root { --color-x } 是不行的，v4 不认（那是 v3 的玩法）。 */
+@theme {
+  /* 事件类型各自的颜色 —— 思考链靠它区分层次 */
+  --color-think: #475569;
+  --color-tool: #1d4ed8;
+  --color-ok: #0f766e;
+  --color-danger: #b91c1c;
+  --color-warn: #b45309;
+}
+
+:root {
+  --color-bg: #f8fafc;
+  --color-border-strong: #cbd5e1;
+}
+
+/* ── CRITICAL 修复 ①：Tailwind 4 的 preflight 移除了按钮的 cursor:pointer
+     不加这一条，所有按钮鼠标悬停时是箭头而不是手，用户不知道能点。 ── */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled),
+  summary,
+  label[for],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* ── CRITICAL 修复 ②：焦点框
+       原代码用了 outline-none，键盘用户 Tab 时完全看不到焦点在哪。
+       这里改成"只在键盘操作时显示焦点环"。 ── */
+  :focus-visible {
+    outline: 2px solid var(--color-tool);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* ── CRITICAL 修复 ③：尊重系统的"减少动态效果"设置
+     前庭功能障碍的人会因动画不适。这是无障碍硬要求。 ── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   动画
+   ══════════════════════════════════════════════════════════════ */
+
+/* 新事件出现时轻微上浮 —— 让"思考链一行行长出来"看得见 */
+@keyframes event-in {
+  from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 .event-row {
-  animation: fade-in-up 0.18s ease-out;
+  animation: event-in 0.2s ease-out;
+}
+
+/* 正在执行时的脉冲 —— 表示"还在跑" */
+@keyframes soft-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.45; }
+}
+
+.running-dot {
+  animation: soft-pulse 1.4s ease-in-out infinite;
+}
+
+/* 骨架屏 */
+@keyframes shimmer {
+  100% { transform: translateX(100%); }
+}
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   滚动条 —— 思考链经常很长，细一点的滚动条更清爽
+   ══════════════════════════════════════════════════════════════ */
+
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: 4px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
