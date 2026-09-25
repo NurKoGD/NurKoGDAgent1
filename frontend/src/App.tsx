@@ -2,6 +2,7 @@ import { BarChart3, FolderOpen, PanelLeft, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ChatPanel from './components/ChatPanel'
 import DataPreview from './components/DataPreview'
+import NoSession from './components/NoSession'
 import SessionList from './components/SessionList'
 import Uploader from './components/Uploader'
 import {
@@ -138,19 +139,14 @@ export default function App() {
       return
     }
 
-    // 删掉的正好是当前会话 —— 用同一份数据开一个新的，别让用户面对空白
-    if (id === sessionId) {
-      setSessionId(null)
-      if (dataset) {
-        try {
-          const { session_id, session } = await createSession(dataset.id, dataset.name)
-          if (session) setSessions((prev) => [session, ...prev])
-          setSessionId(session_id)
-        } catch {
-          /* 建不出来就停在空状态 */
-        }
-      }
-    }
+    // 删掉的正好是当前会话 —— 只清空，**不自动新建**。
+    //
+    // ⚠️ 原来这里是"用同一份数据再建一个"。结果很糟：
+    //    新会话的标题就是数据集名，和刚删的那个长得一样，
+    //    用户会以为"删了根本没生效"。
+    //    而且用户明确删了，系统偷偷又建一个，本身就不对。
+    //    现在改成显示一个明确的空状态，让他自己决定下一步。
+    if (id === sessionId) setSessionId(null)
   }
 
   async function handleLoaded(id: string, name: string, schema: Schema) {
@@ -263,6 +259,12 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col bg-white">
           {sessionId ? (
             <ChatPanel key={sessionId} sessionId={sessionId} />
+          ) : dataset ? (
+            /* 数据在，但没打开对话 —— 比如刚把当前会话删了 */
+            <NoSession
+              onNew={() => void newSession(dataset.id, dataset.name)}
+              onChangeData={changeData}
+            />
           ) : (
             <Uploader onLoaded={handleLoaded} />
           )}
