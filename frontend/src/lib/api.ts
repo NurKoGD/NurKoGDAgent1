@@ -34,6 +34,13 @@ export function uploadDataset(file: File) {
   )
 }
 
+/** 按 id 取数据集信息 —— 切换历史会话时用来把顶部和预览区对上。 */
+export function getDataset(datasetId: string) {
+  return fetch(`/api/datasets/${datasetId}`).then((r) =>
+    check<{ dataset_id: string; name: string; schema: Schema }>(r),
+  )
+}
+
 export function createSession(datasetId: string, title: string) {
   return fetch('/api/sessions', {
     method: 'POST',

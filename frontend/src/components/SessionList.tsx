@@ -1,4 +1,4 @@
-import { History, MessageSquare } from 'lucide-react'
+import { History, MessageSquare, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { listSessions, type Session } from '../lib/api'
 
@@ -6,6 +6,9 @@ interface Props {
   currentId: string | null
   refreshKey: number
   onPick: (s: Session) => void
+  /** 用当前这份数据再开一个对话。没传就说明还不能新建（比如还没上传数据）。 */
+  onNew?: () => void
+  creating?: boolean
 }
 
 /** 把 ISO 时间变成"刚刚 / 3 分钟前 / 昨天"这种人话。 */
@@ -22,7 +25,13 @@ function ago(iso: string): string {
   return days === 1 ? '昨天' : `${days} 天前`
 }
 
-export default function SessionList({ currentId, refreshKey, onPick }: Props) {
+export default function SessionList({
+  currentId,
+  refreshKey,
+  onPick,
+  onNew,
+  creating,
+}: Props) {
   const [sessions, setSessions] = useState<Session[]>([])
 
   useEffect(() => {
@@ -33,6 +42,20 @@ export default function SessionList({ currentId, refreshKey, onPick }: Props) {
 
   return (
     <div className="flex h-full flex-col">
+      {/* 新建会话 —— 用同一份数据再开一个对话，互不干扰 */}
+      {onNew && (
+        <div className="shrink-0 border-b border-slate-200 p-2.5">
+          <button
+            onClick={onNew}
+            disabled={creating}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] text-slate-700 transition hover:border-slate-500 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Plus size={14} aria-hidden />
+            {creating ? '创建中…' : '新建对话'}
+          </button>
+        </div>
+      )}
+
       <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3.5 py-2.5">
         <History size={13} className="text-slate-400" aria-hidden />
         <span className="text-xs font-medium text-slate-500">历史会话</span>

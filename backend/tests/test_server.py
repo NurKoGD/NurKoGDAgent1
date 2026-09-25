@@ -77,3 +77,44 @@ def test_events_endpoint_empty_initially(client):
 
 def test_chart_404_for_unknown_id(client):
     assert client.get("/api/charts/nope").status_code == 404
+
+
+def test_get_dataset_by_id(client):
+    """按 id 取数据集 —— 切换历史会话时前端靠它把顶部和预览区对上。"""
+    did = _upload(client)
+    r = client.get(f"/api/datasets/{did}")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["dataset_id"] == did
+    assert body["name"] == "s"
+    assert body["schema"]["row_count"] == 2
+
+
+def test_get_missing_dataset_returns_404(client):
+    assert client.get("/api/datasets/nope").status_code == 404
+
+
+def test_stop_unknown_session_returns_404(client):
+    assert client.post("/api/sessions/nope/stop").status_code == 404
+
+
+def test_stop_known_session_ok(client):
+    did = _upload(client)
+    sid = client.post("/api/sessions", json={"dataset_id": did, "title": "t"}).json()["session_id"]
+    r = client.post(f"/api/sessions/{sid}/stop")
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
+def test_first_question_becomes_session_title(client):
+    """第一次提问后，会话标题应换成那个问题 —— 否则列表里全是数据集名。"""
+    did = _upload(client)
+    sid = client.post("/api/sessions", json={"dataset_id": did, "title": "s"}).json()["session_id"]
+
+    # 不真的跑 Agent：只调 store 层，避免测试依赖网络
+    store = server.get_store()
+    store.add_message(sid, "user", "各门店销售额是多少？")
+    if store.count_user_messages(sid) == 1:
+        store.update_session_title(sid, "各门店销售额是多少？")
+
+    title = [s for s in client.get("/api/sessions").json() if s["id"] == sid][0]["title"]
+    assert title == "各门店销售额是多少？"

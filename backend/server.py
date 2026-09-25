@@ -125,6 +125,19 @@ async def upload_dataset(file: UploadFile):
     return {"dataset_id": dataset_id, "name": name, "schema": schema}
 
 
+@app.get("/api/datasets/{did}")
+async def get_dataset(did: str):
+    """按 id 取数据集信息。
+
+    用途：切换到历史会话时，顶部和预览区要显示**那个会话对应的**数据集，
+    而不是当前上传的这份。没有它俩就会对不上。
+    """
+    ds = get_store().get_dataset(did)
+    if ds is None:
+        raise HTTPException(404, "dataset not found")
+    return {"dataset_id": ds["id"], "name": ds["name"], "schema": ds["schema"]}
+
+
 @app.post("/api/sessions")
 async def create_session(body: SessionIn):
     if get_store().get_dataset(body.dataset_id) is None:
