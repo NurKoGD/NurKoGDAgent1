@@ -9,6 +9,8 @@
 $ErrorActionPreference = "Continue"
 $root = $PSScriptRoot
 $python = Join-Path $root ".venv\Scripts\python.exe"
+$beLog = Join-Path $env:TEMP "nurkgd_backend.log"
+$beErr = Join-Path $env:TEMP "nurkgd_backend_err.log"
 
 Write-Host ""
 Write-Host "==== 数据分析 Agent 启动器 ====" -ForegroundColor Cyan
@@ -32,7 +34,7 @@ if (-not (Test-Path $python)) {
     & $python -m pip install -q --upgrade pip
     & $python -m pip install -r (Join-Path $root "backend\requirements.txt")
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "[X] 依赖安装失败，请把上面的报错发给 Claude" -ForegroundColor Red
+        Write-Host "[X] 依赖安装失败" -ForegroundColor Red
         Read-Host "按回车退出"
         exit 1
     }
@@ -49,7 +51,7 @@ if (-not (Test-Path $nodeModules)) {
     $npmExit = $LASTEXITCODE
     Pop-Location
     if ($npmExit -ne 0) {
-        Write-Host "[X] 前端依赖安装失败，请把上面的报错发给 Claude" -ForegroundColor Red
+        Write-Host "[X] 前端依赖安装失败" -ForegroundColor Red
         Read-Host "按回车退出"
         exit 1
     }
@@ -58,23 +60,64 @@ if (-not (Test-Path $nodeModules)) {
 }
 
 # --- 演示数据 ---
-$sample = Join-Path $root "data\sample_sales.csv"
-if (-not (Test-Path $sample)) {
+if (-not (Test-Path (Join-Path $root "data\sample_sales.csv"))) {
     Write-Host "      生成演示数据..." -ForegroundColor DarkGray
     & $python (Join-Path $root "evals\make_sample_data.py")
 }
 
-# --- 启动后端 ---
+# --- 检查端口，避免"已经在跑"却重复启动 ---
+$busy = Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
+if ($busy) {
+    Write-Host ""
+    Write-Host "[!] 端口 8000 已被占用（可能上次的后端还在跑）" -ForegroundColor Yellow
+    Write-Host "    如果想重启：先关掉那个进程，或执行下面的命令" -ForegroundColor Yellow
+    Write-Host "      Get-NetTCPConnection -LocalPort 8000 -State Listen | ForEach-Object { Stop-Process -Id `$_.OwningProcess -Force }" -ForegroundColor DarkGray
+    Write-Host ""
+    Read-Host "按回车退出"
+    exit 1
+}
+
+# --- 启动后端，并**确认真起来了** ---
 Write-Host "[4/4] 启动后端 (8000)..." -ForegroundColor Green
-Start-Process -FilePath $python `
+$be = Start-Process -FilePath $python `
     -ArgumentList "-m", "uvicorn", "backend.server:app", "--port", "8000" `
     -WorkingDirectory $root `
-    -WindowStyle Minimized
+    -RedirectStandardOutput $beLog -RedirectStandardError $beErr `
+    -PassThru -WindowStyle Hidden
 
-Start-Sleep -Seconds 3
+# 轮询最多 20 秒，确认后端真的在响应
+$ok = $false
+for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Milliseconds 500
+    if ($be.HasExited) { break }
+    try {
+        $r = Invoke-WebRequest "http://127.0.0.1:8000/api/sessions" -TimeoutSec 2 -UseBasicParsing
+        if ($r.StatusCode -eq 200) { $ok = $true; break }
+    } catch { }
+}
 
+if (-not $ok) {
+    Write-Host ""
+    Write-Host "[X] 后端启动失败！把下面的内容发给 Claude。" -ForegroundColor Red
+    Write-Host ""
+    if ($be.HasExited) {
+        Write-Host ("  进程已退出，exit code = {0}" -f $be.ExitCode) -ForegroundColor Red
+    } else {
+        Write-Host "  进程还在，但 20 秒内没响应请求" -ForegroundColor Red
+    }
+    Write-Host ""
+    Write-Host "  ---- 后端 stdout ----" -ForegroundColor Yellow
+    Get-Content $beLog -ErrorAction SilentlyContinue | Select-Object -Last 30
+    Write-Host "  ---- 后端 stderr ----" -ForegroundColor Yellow
+    Get-Content $beErr -ErrorAction SilentlyContinue | Select-Object -Last 30
+    Write-Host ""
+    if (-not $be.HasExited) { Stop-Process -Id $be.Id -Force -ErrorAction SilentlyContinue }
+    Read-Host "按回车退出"
+    exit 1
+}
+
+Write-Host "[OK] 后端已就绪   http://127.0.0.1:8000" -ForegroundColor Green
 Write-Host ""
-Write-Host "  后端  http://127.0.0.1:8000" -ForegroundColor Cyan
 Write-Host "  前端  http://localhost:5173   <-- 在浏览器里打开这个" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  提示：用 localhost，不要用 127.0.0.1" -ForegroundColor Yellow
@@ -87,10 +130,9 @@ try {
     npm run dev
 } finally {
     Pop-Location
-    # 前端退出时顺手关掉后端
-    Get-Process -Name python -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($root) } |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    if (-not $be.HasExited) {
+        Stop-Process -Id $be.Id -Force -ErrorAction SilentlyContinue
+    }
     Write-Host ""
     Write-Host "已停止。" -ForegroundColor DarkGray
 }
