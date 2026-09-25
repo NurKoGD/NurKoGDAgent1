@@ -146,7 +146,15 @@ async def get_dataset(did: str):
 async def create_session(body: SessionIn):
     if get_store().get_dataset(body.dataset_id) is None:
         raise HTTPException(404, "dataset not found")
-    return {"session_id": get_store().create_session(body.dataset_id, body.title)}
+
+    store = get_store()
+    sid = store.create_session(body.dataset_id, body.title)
+
+    # 把整行数据一并返回。
+    # 为什么？—— 前端要把它直接插进列表，如果只给一个 id，
+    # 前端还得再拉一次列表才能显示出来，白多一次网络往返。
+    # 同理，PATCH 也返回完整行。
+    return {"session_id": sid, "session": store.get_session(sid)}
 
 
 @app.get("/api/sessions")
@@ -164,7 +172,7 @@ async def rename_session(sid: str, body: RenameIn):
     if not title:
         raise HTTPException(400, "标题不能为空")
     store.update_session_title(sid, title)
-    return {"ok": True, "title": title}
+    return {"ok": True, "title": title, "session": store.get_session(sid)}
 
 
 @app.delete("/api/sessions/{sid}")

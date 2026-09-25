@@ -41,25 +41,29 @@ export function getDataset(datasetId: string) {
   )
 }
 
+/** 新建会话。
+ *
+ * 返回的是**完整的一行**（不只是 id）——
+ * 这样前端能直接插进列表，不用再拉一遍。 */
 export function createSession(datasetId: string, title: string) {
   return fetch('/api/sessions', {
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify({ dataset_id: datasetId, title }),
-  }).then((r) => check<{ session_id: string }>(r))
+  }).then((r) => check<{ session_id: string; session: Session }>(r))
 }
 
 export function listSessions() {
   return fetch('/api/sessions').then((r) => check<Session[]>(r))
 }
 
-/** 重命名会话。 */
+/** 重命名会话。同样返回完整行，方便前端对齐。 */
 export function renameSession(sessionId: string, title: string) {
   return fetch(`/api/sessions/${sessionId}`, {
     method: 'PATCH',
     headers: JSON_HEADERS,
     body: JSON.stringify({ title }),
-  }).then((r) => check<{ ok: boolean; title: string }>(r))
+  }).then((r) => check<{ ok: boolean; title: string; session: Session }>(r))
 }
 
 /** 删除会话及其全部数据。⚠️ 不可恢复 —— 调用方必须先确认。 */

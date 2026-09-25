@@ -1,15 +1,15 @@
 import { Check, History, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { deleteSession, listSessions, renameSession, type Session } from '../lib/api'
+import type { Session } from '../lib/api'
 
 interface Props {
+  sessions: Session[]
   currentId: string | null
-  refreshKey: number
   onPick: (s: Session) => void
   /** 用当前这份数据再开一个对话。没传就说明还不能新建。 */
   onNew?: () => void
-  /** 删掉的正好是当前会话时，上层需要切走（比如回到上传页） */
-  onDeleted?: (id: string) => void
+  onRename: (id: string, title: string) => void
+  onDelete: (id: string) => void
   creating?: boolean
 }
 
@@ -26,62 +26,44 @@ function ago(iso: string): string {
   return days === 1 ? '昨天' : `${days} 天前`
 }
 
+/**
+ * 历史会话列表。
+ *
+ * ⚠️ 这个组件**不自己拉数据、也不自己发请求** —— 纯粹展示 + 回调。
+ *
+ * 为什么？—— 因为"新建会话"是 App 做的。如果列表数据归这里管，
+ * App 建完之后只能让这里重新拉一遍才显示得出来，用户就会感觉慢半拍。
+ * 数据归上层，任何一方改动都能立刻反映到界面。
+ */
 export default function SessionList({
+  sessions,
   currentId,
-  refreshKey,
   onPick,
   onNew,
-  onDeleted,
+  onRename,
+  onDelete,
   creating,
 }: Props) {
-  const [sessions, setSessions] = useState<Session[]>([])
-  // 正在改名的那个；值是输入框里的草稿文本
+  // 这两个是纯界面状态（正在改名的是谁、正在确认删除的是谁），留在组件内合理
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  // 正在等二次确认删除的那个
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-
-  const refresh = () =>
-    listSessions()
-      .then(setSessions)
-      .catch(() => setSessions([]))
-
-  useEffect(() => {
-    void refresh()
-  }, [refreshKey, currentId])
 
   useEffect(() => {
     if (editingId) inputRef.current?.select()
   }, [editingId])
 
-  function startRename(s: Session) {
-    setConfirmId(null)
-    setEditingId(s.id)
-    setDraft(s.title)
-  }
+  // 正在编辑的那个会话被删掉了（或被切走了）—— 把编辑态收掉，避免悬空
+  useEffect(() => {
+    if (editingId && !sessions.some((s) => s.id === editingId)) setEditingId(null)
+    if (confirmId && !sessions.some((s) => s.id === confirmId)) setConfirmId(null)
+  }, [sessions, editingId, confirmId])
 
-  async function commitRename(id: string) {
+  function commitRename(id: string) {
     const title = draft.trim()
     setEditingId(null)
-    if (!title) return
-    try {
-      await renameSession(id, title)
-      await refresh()
-    } catch {
-      // 改名失败不算大事，列表保持原样即可
-    }
-  }
-
-  async function doDelete(id: string) {
-    setConfirmId(null)
-    try {
-      await deleteSession(id)
-      if (id === currentId) onDeleted?.(id)
-      await refresh()
-    } catch {
-      /* 删不掉就保持原样 */
-    }
+    if (title) onRename(id, title) // 立刻生效 —— 上层是乐观更新
   }
 
   return (
@@ -117,7 +99,6 @@ export default function SessionList({
           {sessions.map((s) => {
             const active = s.id === currentId
 
-            // ── 改名字模式 ──
             if (editingId === s.id) {
               return (
                 <li key={s.id} className="px-2 py-1">
@@ -127,14 +108,15 @@ export default function SessionList({
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void commitRename(s.id)
+                        if (e.key === 'Enter') commitRename(s.id)
                         if (e.key === 'Escape') setEditingId(null)
                       }}
+                      onBlur={() => commitRename(s.id)}
                       aria-label="会话标题"
                       className="min-w-0 flex-1 rounded-md border border-slate-400 px-2 py-1 text-[13px]"
                     />
                     <button
-                      onClick={() => void commitRename(s.id)}
+                      onClick={() => commitRename(s.id)}
                       aria-label="保存标题"
                       className="grid size-7 shrink-0 place-items-center rounded-md text-teal-700 transition hover:bg-teal-50"
                     >
@@ -152,9 +134,8 @@ export default function SessionList({
               )
             }
 
-            // ── 删除二次确认 ──
-            // 用行内确认而不是弹窗：弹窗要处理焦点陷阱、ESC、遮罩层级，
-            // 而这里只是一个"你确定吗"，行内足够且更轻。
+            // 行内二次确认，不用弹窗 —— 弹窗要处理焦点陷阱、ESC、遮罩层级，
+            // 而这里只是一个"你确定吗"，行内更轻也更快
             if (confirmId === s.id) {
               return (
                 <li key={s.id} className="px-2 py-1">
@@ -162,7 +143,10 @@ export default function SessionList({
                     <p className="mb-1.5 text-[12px] text-red-800">删除这个对话？不可恢复</p>
                     <div className="flex gap-1">
                       <button
-                        onClick={() => void doDelete(s.id)}
+                        onClick={() => {
+                          setConfirmId(null)
+                          onDelete(s.id)
+                        }}
                         className="rounded-md bg-red-600 px-2 py-1 text-[12px] text-white transition hover:bg-red-700"
                       >
                         删除
@@ -179,7 +163,6 @@ export default function SessionList({
               )
             }
 
-            // ── 正常显示 ──
             return (
               <li key={s.id} className="group relative">
                 <button
@@ -200,13 +183,15 @@ export default function SessionList({
                   <span className="text-[11px] text-slate-400">{ago(s.created_at)}</span>
                 </button>
 
-                {/* 操作按钮：不做成"悬停才出现"—— 触屏没有悬停，
-                    键盘用户也不知道这里有东西。常驻但低调。 */}
+                {/* 按钮常驻、低调 —— 不做成"悬停才出现"：
+                    触屏没有悬停，键盘用户也不知道那里有东西 */}
                 <div className="absolute top-1.5 right-1.5 flex gap-0.5 opacity-60 transition group-hover:opacity-100 group-focus-within:opacity-100">
                   <button
                     onClick={(e) => {
                       e.stopPropagation()
-                      startRename(s)
+                      setConfirmId(null)
+                      setDraft(s.title)
+                      setEditingId(s.id)
                     }}
                     aria-label={`重命名「${s.title}」`}
                     title="重命名"

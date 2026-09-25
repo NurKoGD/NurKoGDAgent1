@@ -1,10 +1,18 @@
 import { BarChart3, FolderOpen, PanelLeft, X } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import ChatPanel from './components/ChatPanel'
 import DataPreview from './components/DataPreview'
 import SessionList from './components/SessionList'
 import Uploader from './components/Uploader'
-import { createSession, getDataset, type Schema } from './lib/api'
+import {
+  createSession,
+  deleteSession,
+  getDataset,
+  listSessions,
+  renameSession,
+  type Schema,
+  type Session,
+} from './lib/api'
 
 interface DatasetInfo {
   id: string
@@ -15,78 +23,123 @@ interface DatasetInfo {
 export default function App() {
   const [dataset, setDataset] = useState<DatasetInfo | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
-  const [refreshKey, setRefreshKey] = useState(0)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [creating, setCreating] = useState(false)
 
-  async function handleLoaded(id: string, name: string, schema: Schema) {
-    setDataset({ id, name, schema })
-    const { session_id } = await createSession(id, name)
-    setSessionId(session_id)
-    setRefreshKey((k) => k + 1)
-  }
+  // ⚠️ 会话列表放在 App 里，不放 SessionList 里。
+  //    因为"新建会话"是 App 做的，如果列表归 SessionList 管，
+  //    App 建完之后只能让 SessionList 重新拉一遍才看得到 —— 慢半拍。
+  //    列表归上层，任何一方改动都能立刻反映到界面上。
+  const [sessions, setSessions] = useState<Session[]>([])
 
-  /** 用**当前这份数据**再开一个对话。原对话保留在历史里，互不干扰。 */
+  const refreshSessions = useCallback(async () => {
+    try {
+      setSessions(await listSessions())
+    } catch {
+      /* 拉不到就保持现状 */
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshSessions()
+  }, [refreshSessions])
+
+  /** 新建一个会话并用它。同一份数据可以有多个会话，互不干扰。 */
   async function newSession() {
     if (!dataset || creating) return
     setCreating(true)
     try {
-      const { session_id } = await createSession(dataset.id, dataset.name)
+      const { session_id, session } = await createSession(dataset.id, dataset.name)
+      // 后端把整行都返回了，直接插进去，不用再拉列表
+      if (session) setSessions((prev) => [session, ...prev])
       setSessionId(session_id)
-      setRefreshKey((k) => k + 1)
       setSidebarOpen(false)
+    } catch {
+      /* 建不出来就算了，用户还能再点 */
     } finally {
       setCreating(false)
     }
   }
 
-  /** 切换到历史会话。
-   *
-   * ⚠️ 必须把数据集也换过来 —— 那个会话可能是用**另一份数据**建的，
-   *    不换的话顶部和预览区显示的就是当前这份，对不上。
-   */
-  async function pickSession(id: string, datasetId: string) {
-    setSessionId(id)
-    setSidebarOpen(false)
-    if (dataset?.id !== datasetId) {
-      try {
-        const d = await getDataset(datasetId)
-        setDataset({ id: d.dataset_id, name: d.name, schema: d.schema })
-      } catch {
-        // 数据集找不到了（比如被删了）—— 不换也行，对话本身还能看
+  /** 重命名。**先改界面，再发请求**，失败了回滚。 */
+  async function handleRename(id: string, title: string) {
+    const snapshot = sessions
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title } : s)))
+    try {
+      const r = await renameSession(id, title)
+      if (r.session) {
+        setSessions((prev) => prev.map((s) => (s.id === id ? r.session : s)))
+      }
+    } catch {
+      setSessions(snapshot) // 回滚，别让界面撒谎
+    }
+  }
+
+  /** 删除。同样是乐观的：先从列表拿掉，失败了再放回来。 */
+  async function handleDelete(id: string) {
+    const snapshot = sessions
+    setSessions((prev) => prev.filter((s) => s.id !== id))
+
+    try {
+      await deleteSession(id)
+    } catch {
+      setSessions(snapshot)
+      return
+    }
+
+    // 删掉的正好是当前会话 —— 用同一份数据开一个新的，别让用户面对空白
+    if (id === sessionId) {
+      setSessionId(null)
+      if (dataset) {
+        try {
+          const { session_id, session } = await createSession(dataset.id, dataset.name)
+          if (session) setSessions((prev) => [session, ...prev])
+          setSessionId(session_id)
+        } catch {
+          /* 建不出来就停在空状态 */
+        }
       }
     }
   }
 
-  /** 换一份数据：回到上传页。历史会话还在，随时能切回去。 */
+  async function handleLoaded(id: string, name: string, schema: Schema) {
+    setDataset({ id, name, schema })
+    const { session_id, session } = await createSession(id, name)
+    if (session) setSessions((prev) => [session, ...prev])
+    setSessionId(session_id)
+  }
+
+  /** 切换会话。
+   *
+   * ⚠️ 这里**不重新拉列表** —— 切换会话不改变列表内容。
+   *    原来每次点击都多一次网络往返，那正是"慢半拍"的来源之一。
+   */
+  async function pickSession(s: Session) {
+    setSessionId(s.id)
+    setSidebarOpen(false)
+    if (dataset?.id !== s.dataset_id) {
+      try {
+        const d = await getDataset(s.dataset_id)
+        setDataset({ id: d.dataset_id, name: d.name, schema: d.schema })
+      } catch {
+        /* 数据集没了也不影响看对话 */
+      }
+    }
+  }
+
   function changeData() {
     setDataset(null)
     setSessionId(null)
     setSidebarOpen(false)
   }
 
-  /** 删掉的正好是当前会话时 —— 用同一份数据开一个新的，
-   *  别让用户面对一个空白页面不知道发生了什么。 */
-  async function handleDeleted(id: string) {
-    if (id !== sessionId) return
-    setSessionId(null)
-    if (dataset) {
-      try {
-        const { session_id } = await createSession(dataset.id, dataset.name)
-        setSessionId(session_id)
-      } catch {
-        /* 建不出来就停在空状态，用户还能手动点「新建对话」 */
-      }
-    }
-    setRefreshKey((k) => k + 1)
-  }
-
   const listProps = {
+    sessions,
     currentId: sessionId,
-    refreshKey,
-    onPick: (s: { id: string; dataset_id: string }) => void pickSession(s.id, s.dataset_id),
+    onPick: (s: Session) => void pickSession(s),
     onNew: dataset ? () => void newSession() : undefined,
-    onDeleted: (id: string) => void handleDeleted(id),
+    onRename: (id: string, title: string) => void handleRename(id, title),
+    onDelete: (id: string) => void handleDelete(id),
     creating,
   }
 
