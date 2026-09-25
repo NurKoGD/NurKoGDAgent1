@@ -151,15 +151,46 @@ class LLM:
 
 
 # ══════════════════════════════════════════════════════════════
-# 第 ④ 步：可选。测试不查，T6 会用到。
+# 把 Reply 转回 OpenAI 格式的消息。
 #
-# 把 Reply 转回 OpenAI 格式的消息。第 03 课里你手写过这两个 dict：
-#     {"role": "assistant", "content": ..., "tool_calls": [...]}
-#     {"role": "tool", "tool_call_id": ..., "content": ...}
+# 为什么需要"转回去"？
+#   LLM.chat     做的是：SDK 格式  →  我们的类型（翻译进来）
+#   这两个函数做的是：我们的类型  →  SDK 格式（翻译出去）
+#   因为下一轮调用 LLM 时，历史消息必须按 OpenAI 的格式传回去。
 #
-# 现在抽成函数，T6 就不用重复写。
-# 不写也行 —— 先让 LLM 类跑通再说。
+# ⚠️ 这两个函数必须**成对使用**：
+#   追加了 assistant（含 tool_calls）之后，必须紧跟一条 tool（含结果）。
+#   少一条，API 直接报错 —— 这是新手最容易踩的坑。
 # ══════════════════════════════════════════════════════════════
+
+
+def to_assistant_message(reply: Reply) -> dict:
+    """把收到的 Reply，转回 assistant 消息格式。"""
+    msg: dict = {"role": "assistant", "content": reply.content or ""}
+    if reply.tool_calls:
+        msg["tool_calls"] = [
+            {
+                "id": tc.id,
+                "type": "function",
+                "function": {
+                    "name": tc.name,
+                    # ← 语法：json.dumps 是 json.loads 的反操作（dict → 字符串）。
+                    #   ensure_ascii=False 让中文原样保留，不然会变成 \uXXXX
+                    "arguments": json.dumps(tc.args, ensure_ascii=False),
+                },
+            }
+            for tc in reply.tool_calls
+        ]
+    return msg
+
+
+def to_tool_message(tool_call_id: str, content: str) -> dict:
+    """把工具的执行结果，转回 tool 消息格式。
+
+    ⚠️ 用 tool_call_id（不是工具名）来配对 —— 模型一次可能请求调好几个工具，
+    靠这个 id 才知道"这条结果对应的是哪一个请求"。
+    """
+    return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
 
 
 # ══════════════════════════════════════════════════════════════
