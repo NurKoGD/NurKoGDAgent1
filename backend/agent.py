@@ -137,12 +137,18 @@ def _make_event(cls, ctx: RunContext, **kwargs) -> Event:
     return cls(seq=ctx.next_seq(), session_id=ctx.session_id, **kwargs)
 
 
-def _answer_event(ctx: RunContext, answer: str, corpus: list[str]) -> Event:
+def _answer_event(
+    ctx: RunContext,
+    answer: str,
+    corpus: list[str],
+    *,
+    truncated: bool = False,
+) -> Event:
     """构造结论事件 —— 顺便核验里面的数字。
 
     为什么单独抽出来？因为"给结论"现在有两个出口：
       ① 模型自己决定停          （正常路径，见主循环的空白①）
-      ② 步数跑满后被逼着给一个   （见 run_analysis 末尾）
+      ② 步数跑满后被逼着给一个   （见 run_analysis 末尾，truncated=True）
 
     两个出口**都必须带核验**，抽出来才不会漏掉一个。
     详见 backend/audit.py —— 这是本项目的核心主张。
@@ -155,6 +161,7 @@ def _answer_event(ctx: RunContext, answer: str, corpus: list[str]) -> Event:
         unverified=check.unverified,
         unverified_minor=check.unverified_minor,
         verified_count=check.verified_count,
+        truncated=truncated,
     )
 
 
@@ -378,9 +385,6 @@ def run_analysis(
     # 用户拿到的是打了折的答案，而不是没有答案。
     #
     # ⚠️ 这次调用**不给 tools** —— 给了它可能又调一次工具，等于白逼。
-    #
-    # ⚠️ StoppedEvent 放最后、且**无条件**发：万一逼答案也失败，
-    #    前端还得靠它结束"运行中"状态，否则页面一直转圈。
     # ─────────────────────────────────────────────────────────
     messages.append({"role": "user", "content": FORCE_ANSWER_PROMPT})
 
@@ -392,8 +396,19 @@ def run_analysis(
     if answer:
         # 逼出来的结论**更要**核验 —— 它没有新的执行输出可引用，
         # 是最容易编数字的一种情况。
-        yield _answer_event(ctx, answer, corpus)
+        #
+        # ⚠️ 这里**直接 return，不再发 StoppedEvent**：
+        #    一轮运行只能有**一个**终态事件。server.py 和 useAnalysis.ts
+        #    都假设"遇到第一个终态事件，这一轮就结束"。发两个的话，
+        #    谁先到谁赢，另一个被悄悄丢掉 —— 命令行看得到、网页看不到，
+        #    同一份事件流在不同消费者那里说法不一致。
+        #    "被截断"这个信息已经由 AnswerEvent.truncated 承载了。
+        yield _answer_event(ctx, answer, corpus, truncated=True)
+        return
 
+    # 逼不到答案（模型返回空，或这次调用本身失败了）。
+    # 这时**必须**发 StoppedEvent —— 否则前端永远收不到终态事件，
+    # 会一直停在"运行中"转圈。
     yield _make_event(StoppedEvent, ctx, reason="max_steps")
 
 

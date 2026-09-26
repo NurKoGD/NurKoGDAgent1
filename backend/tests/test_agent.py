@@ -146,6 +146,50 @@ def test_forced_final_answer_does_not_offer_tools(ctx):
     assert llm.tools_arg[-1] is None       # 最后一次不带
 
 
+def test_forced_final_answer_is_marked_truncated(ctx):
+    """逼出来的结论要**标记为被截断** —— 用户得知道这是部分结论。
+
+    ⚠️ 为什么这个标记必须在 AnswerEvent 上，而不是靠后面那个 StoppedEvent：
+       服务端在**第一个**终态事件就结束 SSE 流（见 server.py 的 gen()）。
+       AnswerEvent 在前 → 网页端永远收不到 StoppedEvent，
+       "这是部分结论"的信号就丢了。
+       而一个不知道自己是部分的答案，比没有答案更危险。
+    """
+    llm = FakeLLM([*_exhaust_steps(5), Reply(content="部分结论", tool_calls=[])])
+    events = list(run_analysis("问题", llm, ctx))
+
+    answer = [e for e in events if isinstance(e, AnswerEvent)][0]
+    assert answer.truncated is True
+
+
+def test_normal_answer_is_not_marked_truncated(ctx):
+    """正常给的结论**不能**被误标成截断 —— 否则这个标记就没意义了。"""
+    llm = FakeLLM([Reply(content="答案是 3 月", tool_calls=[])])
+    events = list(run_analysis("问题", llm, ctx))
+
+    answer = [e for e in events if isinstance(e, AnswerEvent)][0]
+    assert answer.truncated is False
+
+
+def test_forced_answer_replaces_stopped_event(ctx):
+    """逼到答案后**不再**发 StoppedEvent —— 一轮运行只能有一个终态事件。
+
+    为什么这条不变式重要：
+      server.py 和 useAnalysis.ts 都假设"遇到第一个终态事件，这一轮就结束"。
+      发两个的话，谁先到谁赢，另一个就被悄悄丢掉 ——
+      命令行看得到、网页看不到，同一份事件流在不同消费者那里说法不一致。
+
+    但**逼不到答案时仍然要发 StoppedEvent**（见下一条测试），
+    否则前端会一直停在"运行中"转圈。
+    """
+    llm = FakeLLM([*_exhaust_steps(5), Reply(content="部分结论", tool_calls=[])])
+    events = list(run_analysis("问题", llm, ctx))
+
+    terminal = [e for e in events if e.type in {"answer", "stopped", "error"}]
+    assert len(terminal) == 1
+    assert terminal[0].type == "answer"
+
+
 def test_forced_answer_prompt_tells_model_to_wrap_up(ctx):
     """要**明确告诉**模型"步数用完了、别再调工具"，否则它可能还想继续。"""
     llm = FakeLLM([*_exhaust_steps(5), Reply(content="结论", tool_calls=[])])

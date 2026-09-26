@@ -19,6 +19,10 @@ export interface AgentEvent {
   unverified?: string[]
   unverified_minor?: string[]
   verified_count?: number
+  // 结论是被步数上限截断的（只是部分结论）。
+  // ⚠️ 这个信号必须走 answer 事件，不能靠后面那个 stopped 事件 ——
+  //    服务端在第一个终态事件就结束 SSE 流，answer 在前，stopped 到不了这里。
+  truncated?: boolean
 }
 
 /** 一轮问答：问什么、Agent 怎么做的、答什么。 */
@@ -34,6 +38,8 @@ export interface Turn {
   unverifiedMinor: string[]
   /** 找到出处的数字有几个 */
   verifiedCount: number
+  /** 结论被步数上限截断，只是部分结论 */
+  truncated: boolean
 }
 
 /** 空的一轮（问题事件刚到时还没答案）。 */
@@ -44,6 +50,7 @@ function emptyTurn(question: string, pending = false): Turn {
     unverified: [],
     unverifiedMinor: [],
     verifiedCount: 0,
+    truncated: false,
     pending,
   }
 }
@@ -90,6 +97,7 @@ function deriveTurns(events: AgentEvent[]): Turn[] {
       cur.unverified = e.unverified ?? []
       cur.unverifiedMinor = e.unverified_minor ?? []
       cur.verifiedCount = e.verified_count ?? 0
+      cur.truncated = e.truncated ?? false
     } else {
       cur.steps.push(e)
     }

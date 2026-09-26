@@ -79,6 +79,14 @@ def main(argv: list[str]) -> int:
         elif isinstance(event, AnswerEvent):
             print(f"\n{icon} {event.text}")
 
+            # 被步数上限截断的提示 —— 放在核验之前，
+            # 因为"这份结论本身就不完整"比"某个数字没出处"更要紧。
+            if event.truncated:
+                print(
+                    "\n   ⚠️  已达步数上限，以上是 Agent 用已掌握的信息"
+                    "给出的结论，可能不完整。"
+                )
+
             # 数字核验 —— 本项目的核心主张
             if event.unverified:
                 print(

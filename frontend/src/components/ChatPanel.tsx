@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   Clock,
+  Info,
   LoaderCircle,
   RotateCcw,
   Send,
@@ -107,6 +108,22 @@ function TurnView({
 
         {turn.answer && (
           <div className="rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3">
+            {/* ── 被步数上限截断的提示 ──
+                ⚠️ 必须放在**正文前面**：放后面的话用户已经读完、
+                已经信了，再看到提示就晚了。
+                这个信号来自 answer 事件自己的 truncated 字段，
+                不是靠后面的 stopped 事件 —— 服务端在第一个终态事件
+                就结束流，stopped 根本到不了网页端。 */}
+            {turn.truncated && (
+              <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2">
+                <Info size={13} className="mt-0.5 shrink-0 text-amber-600" aria-hidden />
+                <p className="text-xs leading-relaxed text-amber-900">
+                  <span className="font-medium">已达步数上限。</span>
+                  这是 Agent 用已掌握的信息给出的结论，可能不完整。
+                </p>
+              </div>
+            )}
+
             <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
               {turn.answer}
             </div>

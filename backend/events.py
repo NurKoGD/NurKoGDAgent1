@@ -169,6 +169,19 @@ class AnswerEvent(Event):
     # 用途：结论里一个数字都没有时，不该显示"全部已核验"——那没意义。
     verified_count: int = 0
 
+    # 这个结论是不是**被步数上限截断**的（只是部分结论）。
+    #
+    # 为什么这个标记必须在 AnswerEvent 上，而不是靠后面那个 StoppedEvent：
+    #   服务端在**第一个**终态事件就结束 SSE 流（见 server.py 的 gen()）。
+    #   AnswerEvent 排在前 → 网页端永远收不到 StoppedEvent，
+    #   "这是部分结论"的信号就丢了。
+    #   而一个不知道自己是部分的答案，比没有答案更危险。
+    #
+    # 背景：模型遇到开放式问题（"为什么…"）会一路深挖停不下来，
+    #       跑到步数上限。这时我们会追加一条指令逼它用已有信息作答
+    #       （见 agent.py 的 FORCE_ANSWER_PROMPT）。
+    truncated: bool = False
+
 
 class ErrorEvent(Event):
     """系统级错误（不是工具报错，是系统本身出问题了）。
