@@ -236,6 +236,45 @@ def test_system_prompt_mentions_columns(ctx):
     assert "金额" in prompt
 
 
+# ══════════════════════════════════════════════════════════════
+# 提示词里的三条回答要求
+#
+# ⚠️ 说明：这几条测的是"要求还在不在"，**不是"要求有没有效"**。
+#    提示词的效果是概率性的，单元测试测不出来 ——
+#    那部分靠真 API 实测（见各测试的 docstring）。
+#    写它们的目的是：防止以后重构时被无声删掉。
+# ══════════════════════════════════════════════════════════════
+
+
+def test_system_prompt_requires_answer_first(ctx):
+    """结论要开门见山，不能埋在长篇分析的最后。"""
+    prompt = build_system_prompt(ctx.tool_ctx.df)
+    assert "先给答案" in prompt
+
+
+def test_system_prompt_asks_to_declare_ambiguous_reading(ctx):
+    """问题有歧义时，要先声明按哪种理解回答。
+
+    ⚠️ 实测踩过的坑：问「哪三个月比较差，为什么」，模型把它理解成
+       「为什么 7-9 月比 4-6 月低」，一路深挖到步数上限，
+       而且**从没说过**它选的是这个理解。
+       而"最差"按字面应该指"销售额最低"—— 正确答案是 1-3 月。
+       用户看到答案时，无从知道它答的是另一个问题。
+    """
+    prompt = build_system_prompt(ctx.tool_ctx.df)
+    assert "歧义" in prompt
+
+
+def test_system_prompt_warns_against_endless_drilling(ctx):
+    """不要反复往同一个方向深挖 —— 开放式问题没有天然终点。
+
+    ⚠️ 实测踩过的坑：同一个问题里，模型依次深挖了
+       门店 → 支付方式 → 客单价 → 商品单价 → 每单件数，5 层。
+    """
+    prompt = build_system_prompt(ctx.tool_ctx.df)
+    assert "深挖" in prompt
+
+
 def test_seq_continues_across_runs_in_same_session(tmp_path):
     """同一会话里的第二次分析，seq 必须接着上次，不能从 1 重来。
 
