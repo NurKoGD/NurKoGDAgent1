@@ -29,17 +29,17 @@
 
 | 04 课 | agent.py | 变了什么 |
 |---|---|---|
-| `messages = [system, user]` | 172-175 行，一样 | ➖ 没变 |
-| `for step in range(1, MAX_STEPS+1)` | 177 行 `for _ in range(ctx.max_steps)` | ➖ 没变 |
-| `if not msg.tool_calls: print(...); break` | 199-212 行 `if not reply.tool_calls:` → `yield AnswerEvent` + `return` | 🔄 `break` → `return` |
-| `if msg.content: print(f"💭 ...")` | 228-229 行 `if reply.content: yield ThinkEvent` | 🔄 print → yield |
-| `messages.append({...assistant...})` | 237 行 `messages.append(to_assistant_message(reply))` | 🔄 抽成函数了 |
-| `for tc in msg.tool_calls:` | 240 行 `for call in reply.tool_calls:` | ➖ 没变 |
-| `fn = REGISTRY.get(name)` | 282 行 `tool = TOOLS.get(call.name)` | ➖ 没变 |
-| `if fn is None: result = "错误：..."` | 284-289 行 `Observation(ok=False, ...)` | 🔄 字符串 → 对象 |
-| `result = str(fn(**args))` | 292 行 `tool.run(call.args, ctx.tool_ctx)` | 🔄 多包了一层 ctx |
-| `messages.append({...tool...})` | 339 行 `to_tool_message(call.id, result_text)` | 🔄 抽成函数了 |
-| `else: print("🛑 达到上限")` | 342 行 `yield StoppedEvent(reason="max_steps")` | 🔄 print → yield |
+| `messages = [system, user]` | 215-218 行，一样 | ➖ 没变 |
+| `for step in range(1, MAX_STEPS+1)` | 220 行 `for _ in range(ctx.max_steps)` | ➖ 没变 |
+| `if not msg.tool_calls: print(...); break` | 229-244 行 `if not reply.tool_calls:` → `yield AnswerEvent` + `return` | 🔄 `break` → `return` |
+| `if msg.content: print(f"💭 ...")` | 246-261 行 `if reply.content: yield ThinkEvent` | 🔄 print → yield |
+| `messages.append({...assistant...})` | 269 行 `messages.append(to_assistant_message(reply))` | 🔄 抽成函数了 |
+| `for tc in msg.tool_calls:` | 272 行 `for call in reply.tool_calls:` | ➖ 没变 |
+| `fn = REGISTRY.get(name)` | 314 行 `tool = TOOLS.get(call.name)` | ➖ 没变 |
+| `if fn is None: result = "错误：..."` | 316-321 行 `Observation(ok=False, ...)` | 🔄 字符串 → 对象 |
+| `result = str(fn(**args))` | 324 行 `tool.run(call.args, ctx.tool_ctx)` | 🔄 多包了一层 ctx |
+| `messages.append({...tool...})` | 371 行 `to_tool_message(call.id, result_text)` | 🔄 抽成函数了 |
+| `else: print("🛑 达到上限")` | 380-412 行（现在会先逼一个结论） `yield StoppedEvent(reason="max_steps")` | 🔄 print → yield |
 
 **右边多出来的只有三样**：事件流（yield）、沙箱（在工具层里）、Pydantic 校验（在 events.py 里）。
 
@@ -51,28 +51,30 @@
 |---|---|---|
 | 51-71 | `SYSTEM_PROMPT_TEMPLATE` —— 产品的"灵魂" | ★★★ |
 | 53-57 | **语言要求放在最前面**（踩过坑，见下）| ★★★ |
-| **82-113** | **`RunContext` —— 一次运行的共享状态** | ★★★ |
-| 94 | `seq: int = 0` —— 序号 | ★★★ |
-| 105 | `should_stop` —— 为什么是函数不是布尔值 | ★★★ |
-| 107-113 | `next_seq()` / `stop_requested()` | ★★ |
-| 116-122 | `_make_event()` —— 统一的事件工厂 | ★★ |
-| 133-138 | `build_system_prompt(df)` —— 把数据的"长相"拼进提示词 | ★★ |
-| **149-342** | **`run_analysis()` —— 主循环本体** | ★★★ |
-| 162 | 第一个事件：`QuestionEvent` | ★★ |
-| 170 | `corpus` —— 数字核验的语料库 | ★★ |
-| 177 | `for _ in range(ctx.max_steps)` | ★★★ |
-| 179-181 | 循环开头检查"用户点停止了吗" | ★★ |
-| **199-212** | **空白 ①：模型算完了吗** | ★★★ |
-| **228-229** | **空白 ②：模型有话说** | ★★★ |
-| **282-298** | **空白 ③：执行工具** | ★★★ |
-| **339** | **空白 ④：成对追加的第二条** | ★★★ |
-| 342 | 保险丝：`StoppedEvent(reason="max_steps")` | ★★★ |
+| 82-86 | `FORCE_ANSWER_PROMPT` —— 步数跑满时的收尾指令 | ★★★ |
+| **98-128** | **`RunContext` —— 一次运行的共享状态** | ★★★ |
+| 109 | `seq: int = 0` —— 序号 | ★★★ |
+| 120 | `should_stop` —— 为什么是函数不是布尔值 | ★★★ |
+| 122-128 | `next_seq()` / `stop_requested()` | ★★ |
+| 131-137 | `_make_event()` —— 统一的事件工厂 | ★★ |
+| 140-165 | `_answer_event()` —— 给结论（含数字核验）| ★★ |
+| 176-181 | `build_system_prompt(df)` —— 把数据的"长相"拼进提示词 | ★★ |
+| **192-412** | **`run_analysis()` —— 主循环本体** | ★★★ |
+| 205 | 第一个事件：`QuestionEvent` | ★★ |
+| 213 | `corpus` —— 数字核验的语料库 | ★★ |
+| 220 | `for _ in range(ctx.max_steps)` | ★★★ |
+| 222-224 | 循环开头检查"用户点停止了吗" | ★★ |
+| **229-244** | **空白 ①：模型算完了吗** | ★★★ |
+| **246-261** | **空白 ②：模型有话说** | ★★★ |
+| **282-333** | **空白 ③：执行工具** | ★★★ |
+| **371** | **空白 ④：成对追加的第二条** | ★★★ |
+| **380-412** | **步数跑满：逼它用已有信息作答**（保险丝）| ★★★ |
 
 ---
 
 ## 四个空白，逐个说
 
-### 空白 ①：模型算完了吗（agent.py:199-212）
+### 空白 ①：模型算完了吗（agent.py:229-244）
 
 ```python
 if not reply.tool_calls:
@@ -97,7 +99,7 @@ if not reply.tool_calls:
 
 ---
 
-### 空白 ②：模型有话说（agent.py:228-229）
+### 空白 ②：模型有话说（agent.py:246-261）
 
 ```python
 if reply.content:
@@ -115,7 +117,7 @@ if reply.content:
 
 ---
 
-### 空白 ③：执行工具（agent.py:282-298）
+### 空白 ③：执行工具（agent.py:282-333）
 
 04 课你写的是：
 
@@ -165,7 +167,7 @@ Observation(ok=False, ...)   → 前端标红、模型知道要改
 
 ---
 
-### 空白 ④：成对追加（agent.py:339）
+### 空白 ④：成对追加（agent.py:371）
 
 ```python
 messages.append(to_tool_message(call.id, result_text))
@@ -259,6 +261,80 @@ should_stop: bool = False                        # ❌ 布尔值
 > 这是可接受的折中 —— 真正的中断需要 kill 线程，代价大得多。
 >
 > 对照测试：`test_stop_request_exits_loop_early`、`test_no_should_stop_means_never_stops`
+
+### ★ 保险丝烧断之后：别让它空手而归（2026-09-26 补）
+
+**这个坑是真踩的。** 我测「哪三个月比较差，**为什么**」，模型一路深挖
+（门店 → 支付方式 → 客单价 → 单价 → 每单件数……），10 步跑满，
+**然后什么都没给** —— 13 秒、10 次工具调用、**0 个结论**。
+
+**根因：终止判断。** ReAct 循环里"什么时候停"是**模型自己决定的**。
+
+| 问题类型 | 例子 | 有天然终点吗 |
+|---|---|---|
+| 封闭式 | 「总额是多少」 | ✅ 算出来就完了 |
+| 开放式 | 「**为什么**」 | ❌ 永远能再问一层"那又为什么呢" |
+
+原来的处理是撞上限就直接 `yield StoppedEvent` 然后结束 —— 用户拿到 0 个结论。
+**但它明明已经掌握了 90% 的信息。**
+
+现在改成三步：
+
+```python
+messages.append({"role": "user", "content": FORCE_ANSWER_PROMPT})
+
+try:
+    answer = llm.chat(messages).content or ""   # ← 注意：没传 tools
+except Exception:
+    answer = ""
+
+if answer:
+    yield _answer_event(ctx, answer, corpus, truncated=True)
+    return
+yield _make_event(StoppedEvent, ctx, reason="max_steps")   # 逼不到才发
+```
+
+三处细节，每处都有理由：
+
+| 做法 | 为什么 |
+|---|---|
+| 明确告诉它"步数用完了" | 模型**不知道自己还剩几步**，不说它会以为还能继续调 |
+| 这次调用**不给 tools** | 给了它可能又调一次工具，等于白逼 |
+| 逼到答案就**不发 StoppedEvent** | 一轮只能有**一个**终态事件，理由见下 |
+
+**最后一句提示词是留给开放式问题的出口**：
+
+> "如果信息不足以完整回答，就说明你已经确认了什么、还有什么没查。"
+
+开放式问题本来就没有唯一答案。让它交一份**诚实的部分结论**，
+比逼它硬凑一个完整的要好。实测模型真的会写"我确认了……但尚未下钻……"。
+
+#### 为什么"一个终态事件"这条不变式很重要
+
+`server.py` 和 `useAnalysis.ts` 都假设：**遇到第一个终态事件，这一轮就结束**。
+
+```python
+# server.py 的 gen()
+if row["type"] in {"answer", "stopped", "error"}:
+    yield "event: done\n\n"
+    return          # ← 第一个就掐断
+```
+
+所以如果同时发 `answer` 和 `stopped`，**谁先到谁赢，另一个被悄悄丢掉** ——
+命令行看得到、网页看不到，**同一份事件流在不同消费者那里说法不一致**。
+
+这就破坏了"事件流解耦"的整个卖点。所以"被截断"这个信息改为由
+`AnswerEvent.truncated` 字段承载（见 `backend/events.py`），
+网页端才能显示「⚠️ 已达步数上限，这是部分结论」。
+
+> **一句话记住**：**一轮运行 = 一个终态事件。**
+> 需要表达两件事时，加字段，不要加事件。
+
+> 对照测试：`test_max_steps_forces_final_answer`、
+> `test_forced_final_answer_does_not_offer_tools`、
+> `test_forced_final_answer_is_marked_truncated`、
+> `test_forced_answer_replaces_stopped_event`
+
 
 ---
 
