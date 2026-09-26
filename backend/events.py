@@ -147,10 +147,27 @@ class AnswerEvent(Event):
     """模型的最终结论——这次分析的答案。
 
     产出它就意味着：Agent 认为任务完成了，循环结束。
+
+    ⚠️ 后面两个字段是本项目的**核心主张**（见 backend/audit.py）：
+       结论里的每个数字，都要能追溯到某次代码执行的输出。
+       追溯不到的，就是模型自己推出来的 —— 它可能对，但**你无从判断**。
+
+       实测抓到过两次模型编数字，而且错得很隐蔽（24,477 vs 真实的 23,476.5）。
     """
 
     type: Literal["answer"] = "answer"
     text: str
+
+    # 没有出处的数字。**需要用户留意**。
+    unverified: list[str] = Field(default_factory=list)
+
+    # 没有出处的小整数（≤100 的整数）。可能只是计数，通常无妨，
+    # 单独一组是为了别让它们淹没上面那组真正的信号。
+    unverified_minor: list[str] = Field(default_factory=list)
+
+    # 找到出处、确认是算出来的数字有几个。
+    # 用途：结论里一个数字都没有时，不该显示"全部已核验"——那没意义。
+    verified_count: int = 0
 
 
 class ErrorEvent(Event):

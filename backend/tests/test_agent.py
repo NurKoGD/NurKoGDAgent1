@@ -216,3 +216,37 @@ def test_no_should_stop_means_never_stops(ctx):
     # 跑满 max_steps 才停，原因是步数超限而不是用户请求
     assert isinstance(events[-1], StoppedEvent)
     assert events[-1].reason == "max_steps"
+
+
+def test_answer_carries_number_verification(ctx):
+    """结论事件要带上"哪些数字没经过计算"的核验结果。
+
+    这是项目的核心主张 —— 见 backend/audit.py。
+    """
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[
+            ToolCall(id="c1", name="run_python", args={"code": "data['金额'].sum()"})
+        ]),
+        # 代码算出来的是 11600，结论里却冒出一个 18000
+        Reply(content="总额是 11600 元，其中第二季度约 18000 元。", tool_calls=[]),
+    ])
+    events = list(run_analysis("总额", llm, ctx))
+    answer = [e for e in events if isinstance(e, AnswerEvent)][-1]
+
+    # 11600 算过 → 不该被标
+    assert "11600" not in answer.unverified
+    # 18000 没算过 → 必须被标出来
+    assert "18000" in answer.unverified
+
+
+def test_verified_answer_has_empty_unverified_list(ctx):
+    """数字都有出处时，未核验列表应该为空。"""
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[
+            ToolCall(id="c1", name="run_python", args={"code": "data['金额'].sum()"})
+        ]),
+        Reply(content="总额是 11600 元。", tool_calls=[]),
+    ])
+    events = list(run_analysis("总额", llm, ctx))
+    answer = [e for e in events if isinstance(e, AnswerEvent)][-1]
+    assert answer.unverified == []

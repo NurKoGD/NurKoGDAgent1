@@ -14,6 +14,11 @@ export interface AgentEvent {
   chart_id?: string | null
   reason?: string
   message?: string
+  // ── 数字核验（只出现在 answer 事件上）──
+  // 结论里的数字，哪些算过、哪些是模型自己推的。见 backend/audit.py
+  unverified?: string[]
+  unverified_minor?: string[]
+  verified_count?: number
 }
 
 /** 一轮问答：问什么、Agent 怎么做的、答什么。 */
@@ -23,6 +28,24 @@ export interface Turn {
   steps: AgentEvent[]
   /** 乐观添加、还没被事件流确认的那一轮 */
   pending?: boolean
+  /** 没有出处的数字 —— 需要用户留意 */
+  unverified: string[]
+  /** 没有出处的小整数（通常只是计数，不影响结论） */
+  unverifiedMinor: string[]
+  /** 找到出处的数字有几个 */
+  verifiedCount: number
+}
+
+/** 空的一轮（问题事件刚到时还没答案）。 */
+function emptyTurn(question: string, pending = false): Turn {
+  return {
+    question,
+    steps: [],
+    unverified: [],
+    unverifiedMinor: [],
+    verifiedCount: 0,
+    pending,
+  }
 }
 
 /** 这三种事件意味着"这一轮结束了"。 */
@@ -54,16 +77,22 @@ function deriveTurns(events: AgentEvent[]): Turn[] {
 
   for (const e of events) {
     if (e.type === 'question') {
-      turns.push({ question: e.text ?? '', steps: [] })
+      turns.push(emptyTurn(e.text ?? ''))
       continue
     }
 
     // 兜底：老数据（加 QuestionEvent 之前存的）没有 question 事件
-    if (turns.length === 0) turns.push({ question: '', steps: [] })
+    if (turns.length === 0) turns.push(emptyTurn(''))
 
     const cur = turns[turns.length - 1]
-    if (e.type === 'answer') cur.answer = e.text
-    else cur.steps.push(e)
+    if (e.type === 'answer') {
+      cur.answer = e.text
+      cur.unverified = e.unverified ?? []
+      cur.unverifiedMinor = e.unverified_minor ?? []
+      cur.verifiedCount = e.verified_count ?? 0
+    } else {
+      cur.steps.push(e)
+    }
   }
 
   return turns
@@ -198,9 +227,7 @@ export function useAnalysis(sessionId: string | null) {
   // 轮次从事件流推导 —— 单一真相来源
   const turns = useMemo(() => {
     const derived = deriveTurns(events)
-    if (pendingQuestion) {
-      derived.push({ question: pendingQuestion, steps: [], pending: true })
-    }
+    if (pendingQuestion) derived.push(emptyTurn(pendingQuestion, true))
     return derived
   }, [events, pendingQuestion])
 

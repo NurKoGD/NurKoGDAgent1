@@ -36,6 +36,7 @@ from backend.events import (
     ThinkEvent,
     ToolCallEvent,
 )
+from backend.audit import audit_detailed
 from backend.llm import FakeLLM, LLM, Reply, to_assistant_message, to_tool_message
 from backend.sandbox import MAX_OUTPUT_CHARS, Observation
 from backend.tools import TOOLS, TOOL_SCHEMAS, ToolContext
@@ -160,8 +161,16 @@ def run_analysis(
     # 前端切回历史会话时才知道"这一轮问的是什么"。
     yield _make_event(QuestionEvent, ctx, text=question)
 
+    schema = build_system_prompt(ctx.tool_ctx.df)
+
+    # 数字核验的"语料库"：结论里的数字必须能在这些文本里找到出处。
+    #
+    # 为什么要放进 schema？—— 因为行数、列名是**我们自己告诉模型的**，
+    # 它说出来不算编造。不放进去的话，「共 1000 行」每次都会被误报。
+    corpus: list[str] = [schema]
+
     messages: list[dict] = [
-        {"role": "system", "content": build_system_prompt(ctx.tool_ctx.df)},
+        {"role": "system", "content": schema},
         {"role": "user", "content": question},
     ]
 
@@ -188,7 +197,18 @@ def run_analysis(
         #           test_tool_call_cycle_then_answer
         # ─────────────────────────────────────────────────────
         if not reply.tool_calls:
-            yield _make_event(AnswerEvent, ctx, text=reply.content or "")
+            answer = reply.content or ""
+            # 核验结论里的数字：哪些真的算过，哪些是模型自己推的。
+            # 详见 backend/audit.py —— 这是本项目的核心主张。
+            check = audit_detailed(answer, corpus)
+            yield _make_event(
+                AnswerEvent,
+                ctx,
+                text=answer,
+                unverified=check.unverified,
+                unverified_minor=check.unverified_minor,
+                verified_count=check.verified_count,
+            )
             return
         # ─────────────────────────────────────────────────────
         # 空白 ②：模型有话要说，先说给用户听
@@ -276,6 +296,10 @@ def run_analysis(
                         ok=False,
                         result=f"工具执行时发生未预期的异常：{exc!r}",
                     )
+
+            # 进语料库的是**完整结果**，不是下面那份截断版。
+            # 否则"数字真算过、只是被截断没显示"会被误判成编造。
+            corpus.append(obs.result or "")
 
             # ✅ 已完成：截断，防止超长输出撑爆模型上下文
             result_text = (obs.result or "(无输出)")[:MAX_OUTPUT_CHARS]

@@ -79,6 +79,20 @@ def main(argv: list[str]) -> int:
         elif isinstance(event, AnswerEvent):
             print(f"\n{icon} {event.text}")
 
+            # 数字核验 —— 本项目的核心主张
+            if event.unverified:
+                print(
+                    f"\n   ⚠️  未经计算验证的数字：{event.unverified}\n"
+                    f"       这些数字没有出现在任何代码执行输出中，"
+                    f"可能由模型推算得出，建议复核。"
+                )
+            elif event.verified_count:
+                print(
+                    f"\n   ✅ 结论中 {event.verified_count} 个数字均可追溯到代码执行输出"
+                )
+            if event.unverified_minor:
+                print(f"   ℹ️  未溯源的小整数：{event.unverified_minor}（通常只是计数）")
+
         elif isinstance(event, StoppedEvent):
             print(f"\n{icon} 已停止：{event.reason}")
 

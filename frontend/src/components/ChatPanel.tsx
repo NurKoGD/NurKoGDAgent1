@@ -4,6 +4,7 @@ import {
   LoaderCircle,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sparkles,
   SquareStop,
   TriangleAlert,
@@ -105,8 +106,43 @@ function TurnView({
         )}
 
         {turn.answer && (
-          <div className="whitespace-pre-wrap rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-800">
-            {turn.answer}
+          <div className="rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3">
+            <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+              {turn.answer}
+            </div>
+
+            {/* ── 数字核验结果 ★ 本项目的核心主张 ──
+                结论里的每个数字，是算出来的还是模型推的。 */}
+            {turn.unverified.length > 0 ? (
+              <div className="mt-3 flex items-start gap-2 border-t border-amber-200 pt-2.5">
+                <TriangleAlert
+                  size={14}
+                  className="mt-0.5 shrink-0 text-amber-600"
+                  aria-hidden
+                />
+                <div className="min-w-0 text-xs">
+                  <p className="font-medium text-amber-900">
+                    {turn.unverified.length} 个数字未经计算验证：
+                    <span className="font-mono">{turn.unverified.join('、')}</span>
+                  </p>
+                  <p className="mt-0.5 leading-relaxed text-amber-800">
+                    这些数字没有出现在任何代码执行输出中，可能由模型推算得出，建议复核。
+                  </p>
+                  {turn.unverifiedMinor.length > 0 && (
+                    <p className="mt-1 text-amber-700">
+                      另有 {turn.unverifiedMinor.length} 个小整数未溯源（
+                      <span className="font-mono">{turn.unverifiedMinor.join('、')}</span>
+                      ），通常只是计数，可忽略。
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : turn.verifiedCount > 0 ? (
+              <div className="mt-3 flex items-center gap-1.5 border-t border-teal-100 pt-2 text-xs text-teal-700">
+                <ShieldCheck size={13} aria-hidden />
+                结论中 {turn.verifiedCount} 个数字均可追溯到代码执行输出
+              </div>
+            ) : null}
           </div>
         )}
 
