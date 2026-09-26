@@ -70,6 +70,21 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析助手。用户提供了一�
 7. 需要画图时，使用 matplotlib 并调用 save_chart() 保存。
 """
 
+# 步数跑满时追加的最后一条指令。
+#
+# 为什么要说得这么直白？
+#   模型**不知道自己还剩几步**。不明确告诉它"步数用完了"，
+#   它会以为还能继续调工具，然后又调一次。
+#
+# 最后一句"说明你已经确认了什么、还有什么没查"是留给开放式问题的出口：
+#   这类问题本来就没有唯一答案，让它交出一份**诚实的部分结论**，
+#   比逼它硬凑一个完整答案要好。
+FORCE_ANSWER_PROMPT = (
+    "步数已用完。请立即用你已经掌握的信息给出结论，"
+    "不要再调用工具，也不要再补充新的分析。"
+    "如果信息不足以完整回答，就说明你已经确认了什么、还有什么没查。"
+)
+
 
 # ══════════════════════════════════════════════════════════════
 # ① 运行上下文  —— ✅ 已完成
@@ -120,6 +135,27 @@ def _make_event(cls, ctx: RunContext, **kwargs) -> Event:
       因为容易漏，而且漏了很难查。收拢到一处就不会错。
     """
     return cls(seq=ctx.next_seq(), session_id=ctx.session_id, **kwargs)
+
+
+def _answer_event(ctx: RunContext, answer: str, corpus: list[str]) -> Event:
+    """构造结论事件 —— 顺便核验里面的数字。
+
+    为什么单独抽出来？因为"给结论"现在有两个出口：
+      ① 模型自己决定停          （正常路径，见主循环的空白①）
+      ② 步数跑满后被逼着给一个   （见 run_analysis 末尾）
+
+    两个出口**都必须带核验**，抽出来才不会漏掉一个。
+    详见 backend/audit.py —— 这是本项目的核心主张。
+    """
+    check = audit_detailed(answer, corpus)
+    return _make_event(
+        AnswerEvent,
+        ctx,
+        text=answer,
+        unverified=check.unverified,
+        unverified_minor=check.unverified_minor,
+        verified_count=check.verified_count,
+    )
 
 
 # ══════════════════════════════════════════════════════════════
@@ -197,18 +233,7 @@ def run_analysis(
         #           test_tool_call_cycle_then_answer
         # ─────────────────────────────────────────────────────
         if not reply.tool_calls:
-            answer = reply.content or ""
-            # 核验结论里的数字：哪些真的算过，哪些是模型自己推的。
-            # 详见 backend/audit.py —— 这是本项目的核心主张。
-            check = audit_detailed(answer, corpus)
-            yield _make_event(
-                AnswerEvent,
-                ctx,
-                text=answer,
-                unverified=check.unverified,
-                unverified_minor=check.unverified_minor,
-                verified_count=check.verified_count,
-            )
+            yield _answer_event(ctx, reply.content or "", corpus)
             return
         # ─────────────────────────────────────────────────────
         # 空白 ②：模型有话要说，先说给用户听
@@ -338,7 +363,37 @@ def run_analysis(
             #   模型一次可能请求调 3 个工具，靠 id 才知道这条结果属于哪个请求。
             messages.append(to_tool_message(call.id, result_text))
 
-    # ✅ 已完成：循环跑满 max_steps 还没结束 → 触发保险丝
+    # ─────────────────────────────────────────────────────────
+    # 步数跑满。**不能就这么停** ——
+    #
+    # ⚠️ 实测踩过的坑：用户问「哪三个月比较差，为什么」，
+    #    模型一路深挖（门店 → 支付方式 → 客单价 → 单价 → 件数……），
+    #    10 步跑满，然后**什么都没给**。
+    #    13 秒、10 次工具调用、0 个结论 —— 它明明已经掌握了大部分信息。
+    #
+    #    根因：「为什么」是开放式问题，没有终止条件。ReAct 循环里
+    #    "什么时候停"是模型自己决定的，遇到开放式问题它就停不下来。
+    #
+    # 所以这里补一步：**明确告诉它步数用完了，让它用现有信息作答**。
+    # 用户拿到的是打了折的答案，而不是没有答案。
+    #
+    # ⚠️ 这次调用**不给 tools** —— 给了它可能又调一次工具，等于白逼。
+    #
+    # ⚠️ StoppedEvent 放最后、且**无条件**发：万一逼答案也失败，
+    #    前端还得靠它结束"运行中"状态，否则页面一直转圈。
+    # ─────────────────────────────────────────────────────────
+    messages.append({"role": "user", "content": FORCE_ANSWER_PROMPT})
+
+    try:
+        answer = llm.chat(messages).content or ""
+    except Exception:
+        answer = ""
+
+    if answer:
+        # 逼出来的结论**更要**核验 —— 它没有新的执行输出可引用，
+        # 是最容易编数字的一种情况。
+        yield _answer_event(ctx, answer, corpus)
+
     yield _make_event(StoppedEvent, ctx, reason="max_steps")
 
 

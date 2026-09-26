@@ -63,11 +63,16 @@ class FakeLLM:
     def __init__(self, script: list[Reply]) -> None:
         self.script = list(script)
         self.calls: list[list[dict]] = []
+        # 每次调用传的 tools（可能是 None）。
+        # 为什么连 tools 也要记？—— 「逼模型收尾时不能给工具」这条约定
+        # 只能靠它来断言，光看 messages 是看不出来的。
+        self.tools_arg: list[list[dict] | None] = []
         self.tokens_in = 0
         self.tokens_out = 0
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> Reply:
         self.calls.append(list(messages))   # list() 是拷贝，否则记录会跟着变
+        self.tools_arg.append(tools)
         return self.script.pop(0)           # 空列表时自己抛 IndexError
 
 

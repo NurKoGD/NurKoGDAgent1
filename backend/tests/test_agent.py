@@ -103,6 +103,69 @@ def test_max_steps_produces_stopped_event(ctx):
     assert sum(1 for e in events if isinstance(e, ToolCallEvent)) == 5
 
 
+# ══════════════════════════════════════════════════════════════
+# 步数跑满之后怎么办 —— 逼模型用已有信息作答
+#
+# ⚠️ 真实踩过的坑：用户问「哪三个月比较差，为什么」，
+#    模型一路深挖（门店 → 支付方式 → 客单价 → 单价 → 件数……），
+#    10 步跑满，然后**什么都没给**。
+#    实测：13 秒、10 次工具调用、0 个结论 —— 它明明已经掌握了大部分信息。
+#
+# 根因：「为什么」是开放式问题，没有终止条件。ReAct 循环里"什么时候停"
+#       是模型自己决定的，遇到开放式问题它就停不下来。
+# ══════════════════════════════════════════════════════════════
+
+
+def _exhaust_steps(n: int) -> list[Reply]:
+    """造 n 步"只顾调工具、不给结论"的脚本。"""
+    return [
+        Reply(content=None, tool_calls=[ToolCall(id=f"c{i}", name="inspect_data", args={})])
+        for i in range(n)
+    ]
+
+
+def test_max_steps_forces_final_answer(ctx):
+    """步数跑满后，要用已有信息逼出一个结论，而不是直接停。"""
+    llm = FakeLLM([
+        *_exhaust_steps(5),                       # ctx.max_steps == 5，全用来调工具
+        Reply(content="根据已掌握的信息，金额合计 11600 元。", tool_calls=[]),
+    ])
+    events = list(run_analysis("问题", llm, ctx))
+
+    answers = [e for e in events if isinstance(e, AnswerEvent)]
+    assert len(answers) == 1
+    assert "11600" in answers[0].text
+
+
+def test_forced_final_answer_does_not_offer_tools(ctx):
+    """逼答案时**不能**再把工具递给它，否则它可能又调一次，白逼。"""
+    llm = FakeLLM([*_exhaust_steps(5), Reply(content="结论", tool_calls=[])])
+    list(run_analysis("问题", llm, ctx))
+
+    assert llm.tools_arg[0] is not None    # 前面正常调用是带工具的（对照）
+    assert llm.tools_arg[-1] is None       # 最后一次不带
+
+
+def test_forced_answer_prompt_tells_model_to_wrap_up(ctx):
+    """要**明确告诉**模型"步数用完了、别再调工具"，否则它可能还想继续。"""
+    llm = FakeLLM([*_exhaust_steps(5), Reply(content="结论", tool_calls=[])])
+    list(run_analysis("问题", llm, ctx))
+
+    last = llm.calls[-1][-1]
+    assert last["role"] == "user"
+    assert "结论" in last["content"]
+
+
+def test_forced_final_answer_is_still_audited(ctx):
+    """逼出来的结论**更要**核验 —— 它没有新的执行输出可引用，最容易编数字。"""
+    llm = FakeLLM([*_exhaust_steps(5), Reply(content="合计约 99999 元。", tool_calls=[])])
+    events = list(run_analysis("问题", llm, ctx))
+
+    answer = [e for e in events if isinstance(e, AnswerEvent)][0]
+    assert "99999" in answer.unverified
+
+
+
 def test_seq_is_monotonic_starting_at_one(ctx):
     llm = FakeLLM([
         Reply(content=None, tool_calls=[ToolCall(id="c1", name="inspect_data", args={})]),
