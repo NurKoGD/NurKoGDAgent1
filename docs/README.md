@@ -6,6 +6,8 @@
 
 | 文档 | 内容 | 什么时候看 |
 |---|---|---|
+| ★ [开发进度](开发进度.md) | 验收标准 / 任务清单 / 差异化落地状态 / 已知限制 | **问"做到哪了"时** |
+| ★ [学习进度](学习进度.md) | 学习阶梯 / 笔记索引 / 概念自查清单 | **问"学到哪了"时** |
 | [设计文档](superpowers/specs/2026-09-21-data-agent-design.md) | 架构、组件、数据模型、学习路线、两周计划 | **要理解设计时** |
 | [实施计划](superpowers/plans/2026-09-21-data-agent.md) | 17 个任务 / 108 个步骤，含可运行代码 | **动手开发时** |
 | [答辩准备](答辩准备.md) | 老师的问题+话术、竞品分析、演示脚本、追问备答 | **答辩前必读** |
@@ -19,16 +21,16 @@
 |---|---|
 | [learning/README.md](../learning/README.md) | 教学说明、每课教法、必做实验 |
 | `learning/01-05*.py` | 学习阶梯，5 课，全部可独立运行 |
-| [learning/notes/](../learning/notes/) | 学习笔记（每课一篇）|
+| [learning/notes/](../learning/notes/) | 学习笔记（7 篇，见[学习进度](学习进度.md)§四）|
 
 ## 代码对应关系
 
 ```
-learning/01_hello_llm.py       →  backend/llm.py        (T3 你在写)
-learning/03_tool_calling.py    →  backend/tools.py      (T5 待做)
-learning/04_agent_loop.py      →  backend/agent.py      (T6 待做)
-learning/05_sandbox.py         →  backend/sandbox.py    (✅ 已完成)
-                               →  backend/events.py     (✅ 已完成)
+learning/01_hello_llm.py       →  backend/llm.py          ✅
+learning/03_tool_calling.py    →  backend/tools.py        ✅
+learning/04_agent_loop.py      →  backend/agent.py        ✅
+learning/05_sandbox.py         →  backend/sandbox.py      ✅
+                               →  backend/events.py       ✅
 ```
 
 ## 快速命令
@@ -37,21 +39,26 @@ learning/05_sandbox.py         →  backend/sandbox.py    (✅ 已完成)
 # 跑测试
 .venv/Scripts/python.exe -m pytest backend/tests -q
 
+# ★ 数字溯源演示（不打 API，2 秒，确定性）
+PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe -m evals.demo_provenance
+
+# 命令行跑一次真的分析
+PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe -m backend.cli data/sample_sales.csv "哪个月卖得最好？"
+
+# 对照实验：大模型直接读 vs 跑代码算
+PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe -m evals.compare
+
 # 生成演示数据
 PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe evals/make_sample_data.py
-
-# 数字溯源实验
-PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe evals/verify_number_audit.py
 
 # 学习阶梯
 PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe learning/01_hello_llm.py
 ```
 
-## 当前进度（2026-09-23）
+## 当前进度
 
-| 模块 | 状态 |
-|---|---|
-| T1 骨架 / T2 事件定义 / T4 沙箱 | ✅ 完成 |
-| **T3 `llm.py`** | ⏳ **进行中（用户负责）** |
-| T5 工具层 / T6 主循环 | ⬜ 待做 |
-| store / data_service / server / frontend | ⬜ 待做（Claude 负责）|
+**见 [开发进度.md](开发进度.md)（开发）和 [学习进度.md](学习进度.md)（学习）。**
+
+> 那两份是**活的文档**，每次有实质进展都会更新。
+> 不要在别处另写一份进度 —— 会不同步。
+
