@@ -25,17 +25,17 @@ const EXAMPLES = [
 function Examples({ onPick }: { onPick: (q: string) => void }) {
   return (
     <div className="mx-auto max-w-md py-10 text-center">
-      <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-slate-100">
-        <Sparkles size={20} className="text-slate-500" aria-hidden />
+      <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-surface-raised">
+        <Sparkles size={20} className="text-fg-muted" aria-hidden />
       </div>
-      <p className="text-sm text-slate-600">数据已就绪，问点什么吧</p>
-      <p className="mt-1 text-xs text-slate-400">Agent 会自己写代码去算，过程全程可见</p>
+      <p className="text-sm text-fg-muted">数据已就绪，问点什么吧</p>
+      <p className="mt-1 text-xs text-fg-subtle">Agent 会自己写代码去算，过程全程可见</p>
       <div className="mt-5 flex flex-col gap-2">
         {EXAMPLES.map((ex) => (
           <button
             key={ex}
             onClick={() => onPick(ex)}
-            className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-700 transition hover:border-slate-400 hover:bg-slate-50"
+            className="rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm text-fg transition hover:border-line-hover hover:bg-surface-sunken"
           >
             {ex}
           </button>
@@ -55,16 +55,16 @@ function RunningBar({ startedAt, onStop }: { startedAt: number; onStop: () => vo
   }, [startedAt])
 
   return (
-    <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2">
-      <LoaderCircle size={15} className="animate-spin text-slate-500" aria-hidden />
-      <span className="text-xs text-slate-600">Agent 正在分析…</span>
-      <span className="ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-slate-400">
+    <div className="flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3 py-2">
+      <LoaderCircle size={15} className="animate-spin text-fg-muted" aria-hidden />
+      <span className="text-xs text-fg-muted">Agent 正在分析…</span>
+      <span className="ml-auto inline-flex items-center gap-1 text-xs tabular-nums text-fg-subtle">
         <Clock size={12} aria-hidden />
         {secs}s
       </span>
       <button
         onClick={onStop}
-        className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-700 transition hover:border-slate-500 hover:bg-slate-50"
+        className="inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-xs text-fg transition hover:border-line-hover hover:bg-surface-sunken"
       >
         <SquareStop size={12} aria-hidden />
         停止
@@ -92,7 +92,7 @@ function TurnView({
     <div className="mb-6 space-y-2">
       {turn.question && (
         <div className="flex justify-end">
-          <div className="max-w-[75%] rounded-2xl rounded-br-md bg-slate-900 px-3.5 py-2 text-sm leading-relaxed text-white">
+          <div className="max-w-[75%] rounded-2xl rounded-br-md bg-emphasis px-3.5 py-2 text-sm leading-relaxed text-on-emphasis">
             {turn.question}
           </div>
         </div>
@@ -103,11 +103,11 @@ function TurnView({
         <ThoughtTrail events={turn.steps} defaultOpen={isLast && running} />
 
         {turn.pending && (
-          <p className="py-2 text-xs text-slate-400">已发送，等待 Agent 响应…</p>
+          <p className="py-2 text-xs text-fg-subtle">已发送，等待 Agent 响应…</p>
         )}
 
         {turn.answer && (
-          <div className="rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3">
+          <div className="rounded-2xl rounded-bl-md border border-line bg-surface px-4 py-3">
             {/* ── 被步数上限截断的提示 ──
                 ⚠️ 必须放在**正文前面**：放后面的话用户已经读完、
                 已经信了，再看到提示就晚了。
@@ -115,38 +115,38 @@ function TurnView({
                 不是靠后面的 stopped 事件 —— 服务端在第一个终态事件
                 就结束流，stopped 根本到不了网页端。 */}
             {turn.truncated && (
-              <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2">
-                <Info size={13} className="mt-0.5 shrink-0 text-amber-600" aria-hidden />
-                <p className="text-xs leading-relaxed text-amber-900">
+              <div className="mb-3 flex items-start gap-2 rounded-lg border border-warn-line bg-warn-soft px-2.5 py-2">
+                <Info size={13} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                <p className="text-xs leading-relaxed text-warn-strong">
                   <span className="font-medium">已达步数上限。</span>
                   这是 Agent 用已掌握的信息给出的结论，可能不完整。
                 </p>
               </div>
             )}
 
-            <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            <div className="whitespace-pre-wrap text-sm leading-relaxed text-fg">
               {turn.answer}
             </div>
 
             {/* ── 数字核验结果 ★ 本项目的核心主张 ──
                 结论里的每个数字，是算出来的还是模型推的。 */}
             {turn.unverified.length > 0 ? (
-              <div className="mt-3 flex items-start gap-2 border-t border-amber-200 pt-2.5">
+              <div className="mt-3 flex items-start gap-2 border-t border-warn-line pt-2.5">
                 <TriangleAlert
                   size={14}
-                  className="mt-0.5 shrink-0 text-amber-600"
+                  className="mt-0.5 shrink-0 text-warn"
                   aria-hidden
                 />
                 <div className="min-w-0 text-xs">
-                  <p className="font-medium text-amber-900">
+                  <p className="font-medium text-warn-strong">
                     {turn.unverified.length} 个数字未经计算验证：
                     <span className="font-mono">{turn.unverified.join('、')}</span>
                   </p>
-                  <p className="mt-0.5 leading-relaxed text-amber-800">
+                  <p className="mt-0.5 leading-relaxed text-warn-strong">
                     这些数字没有出现在任何代码执行输出中，可能由模型推算得出，建议复核。
                   </p>
                   {turn.unverifiedMinor.length > 0 && (
-                    <p className="mt-1 text-amber-700">
+                    <p className="mt-1 text-warn-strong">
                       另有 {turn.unverifiedMinor.length} 个小整数未溯源（
                       <span className="font-mono">{turn.unverifiedMinor.join('、')}</span>
                       ），通常只是计数，可忽略。
@@ -155,7 +155,7 @@ function TurnView({
                 </div>
               </div>
             ) : turn.verifiedCount > 0 ? (
-              <div className="mt-3 flex items-center gap-1.5 border-t border-teal-100 pt-2 text-xs text-teal-700">
+              <div className="mt-3 flex items-center gap-1.5 border-t border-ok-line pt-2 text-xs text-ok">
                 <ShieldCheck size={13} aria-hidden />
                 结论中 {turn.verifiedCount} 个数字均可追溯到代码执行输出
               </div>
@@ -166,18 +166,18 @@ function TurnView({
         {errored && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3"
+            className="flex items-start gap-2.5 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-3"
           >
-            <TriangleAlert size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden />
+            <TriangleAlert size={16} className="mt-0.5 shrink-0 text-danger" aria-hidden />
             <div className="min-w-0 flex-1">
-              <p className="text-sm text-red-800">这一轮分析出错了</p>
+              <p className="text-sm text-danger-strong">这一轮分析出错了</p>
               {errMsg && (
-                <p className="mt-0.5 text-xs break-words text-red-700">{errMsg}</p>
+                <p className="mt-0.5 text-xs break-words text-danger">{errMsg}</p>
               )}
               {turn.question && (
                 <button
                   onClick={() => onRetry(turn.question)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs text-red-700 transition hover:bg-red-100"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-danger-line-strong bg-surface px-2.5 py-1 text-xs text-danger transition hover:bg-danger-soft-strong"
                 >
                   <RotateCcw size={12} aria-hidden />
                   重试这个问题
@@ -271,14 +271,14 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
       {!atBottom && (
         <button
           onClick={() => scrollToBottom()}
-          className="absolute bottom-24 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 shadow-md transition hover:bg-slate-50"
+          className="absolute bottom-24 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-xs text-fg shadow-md transition hover:bg-surface-sunken"
         >
           <ArrowDown size={13} aria-hidden />
           回到底部
         </button>
       )}
 
-      <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 sm:px-6 sm:py-4">
+      <div className="shrink-0 border-t border-line bg-surface px-4 py-3 sm:px-6 sm:py-4">
         {/* 输入框和上面的对话列对齐 —— 宽度不一致会显得散 */}
         <div className="mx-auto w-full max-w-3xl">
         {running && (
@@ -303,12 +303,12 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
             onChange={(e) => setInput(e.target.value)}
             placeholder={running ? 'Agent 正在分析…' : '输入你的问题，回车发送'}
             disabled={running}
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm transition placeholder:text-slate-400 focus:border-slate-500 disabled:bg-slate-50 disabled:text-slate-400"
+            className="min-w-0 flex-1 rounded-lg border border-line-strong px-3 py-2.5 text-sm transition placeholder:text-fg-subtle focus:border-line-hover disabled:bg-surface-sunken disabled:text-fg-subtle"
           />
           <button
             type="submit"
             disabled={running || !input.trim()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-sm text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emphasis px-4 py-2.5 text-sm text-on-emphasis transition hover:bg-emphasis-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Send size={14} aria-hidden />
             <span className="hidden sm:inline">发送</span>

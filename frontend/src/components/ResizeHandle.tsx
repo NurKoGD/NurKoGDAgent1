@@ -88,7 +88,7 @@ export default function ResizeHandle({ width, onWidth, min = 180, max = 420 }: P
         }
       }}
       // 关键：h-full 保证它是满高的。外面**不要**再包 wrapper。
-      className="group relative hidden h-full w-px shrink-0 cursor-col-resize bg-slate-200 transition focus:bg-slate-400 lg:block"
+      className="group relative hidden h-full w-px shrink-0 cursor-col-resize bg-surface-muted transition focus:bg-surface-muted-strong lg:block"
     >
       {/* 扩大可点击区域：视觉上 1px，实际左右各外扩 4px（共 9px 宽）。
           它盖在侧栏/对话区边缘各 4px 上，这是通行做法 —— 4px 的干扰可忽略。 */}
@@ -96,7 +96,7 @@ export default function ResizeHandle({ width, onWidth, min = 180, max = 420 }: P
 
       {/* 悬停/聚焦时的那根"抓手"：竖直居中的一小段 */}
       <span
-        className="pointer-events-none absolute top-1/2 left-1/2 h-10 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-300 opacity-0 transition group-hover:opacity-100 group-focus:opacity-100"
+        className="pointer-events-none absolute top-1/2 left-1/2 h-10 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-surface-muted-strong opacity-0 transition group-hover:opacity-100 group-focus:opacity-100"
         aria-hidden
       />
     </div>

@@ -220,36 +220,36 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-slate-50 text-slate-900">
-      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-slate-200 bg-white px-3 sm:px-5">
+    <div className="flex h-screen flex-col bg-surface-sunken text-fg-strong">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-line bg-surface px-3 sm:px-5">
         <button
           onClick={() => setSidebarOpen((v) => !v)}
           aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
           aria-expanded={sidebarOpen}
-          className="grid size-8 place-items-center rounded-md text-slate-500 transition hover:bg-slate-100 lg:hidden"
+          className="grid size-8 place-items-center rounded-md text-fg-muted transition hover:bg-surface-raised lg:hidden"
         >
           {sidebarOpen ? <X size={17} aria-hidden /> : <PanelLeft size={17} aria-hidden />}
         </button>
 
-        <BarChart3 size={17} className="shrink-0 text-slate-700" aria-hidden />
+        <BarChart3 size={17} className="shrink-0 text-fg" aria-hidden />
         <span className="text-sm font-medium whitespace-nowrap">数据分析助手</span>
 
         {dataset && (
-          <span className="hidden min-w-0 truncate text-xs text-slate-500 sm:inline">
-            <span className="mx-1.5 text-slate-300">·</span>
+          <span className="hidden min-w-0 truncate text-xs text-fg-muted sm:inline">
+            <span className="mx-1.5 text-fg-faint">·</span>
             {dataset.name}
             <span className="ml-1.5 tabular-nums">{dataset.schema.row_count} 行</span>
           </span>
         )}
 
         <div className="ml-auto flex items-center gap-2">
-          <span className="hidden text-xs text-slate-400 xl:inline">
+          <span className="hidden text-xs text-fg-subtle xl:inline">
             手写 ReAct Agent · 思考过程全程可见
           </span>
           {dataset && (
             <button
               onClick={changeData}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 transition hover:border-slate-500 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong px-2.5 py-1.5 text-xs text-fg transition hover:border-line-hover hover:bg-surface-sunken"
             >
               <FolderOpen size={13} aria-hidden />
               换数据
@@ -262,7 +262,7 @@ export default function App() {
         {/* 宽屏侧栏：宽度可拖拽，记在 localStorage 里（下次打开还是你调好的宽度）
             overflow-hidden 防止内容被压窄时溢出到主区域 */}
         <aside
-          className="hidden shrink-0 overflow-hidden bg-white lg:block"
+          className="hidden shrink-0 overflow-hidden bg-surface lg:block"
           style={{ width: sidebarWidth }}
         >
           <SessionList {...listProps} />
@@ -275,17 +275,17 @@ export default function App() {
         {sidebarOpen && (
           <>
             <div
-              className="fixed inset-0 top-14 z-20 bg-black/20 lg:hidden"
+              className="fixed inset-0 top-14 z-20 bg-scrim/20 lg:hidden"
               onClick={() => setSidebarOpen(false)}
               aria-hidden
             />
-            <aside className="fixed top-14 bottom-0 left-0 z-30 w-64 border-r border-slate-200 bg-white shadow-xl lg:hidden">
+            <aside className="fixed top-14 bottom-0 left-0 z-30 w-64 border-r border-line bg-surface shadow-xl lg:hidden">
               <SessionList {...listProps} />
             </aside>
           </>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col bg-white">
+        <div className="flex min-w-0 flex-1 flex-col bg-surface">
           {sessionId ? (
             <ChatPanel key={sessionId} sessionId={sessionId} />
           ) : dataset ? (

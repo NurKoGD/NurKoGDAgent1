@@ -15,26 +15,26 @@ export default function DataPreview({ schema }: { schema: Schema }) {
   const cols = Object.keys(schema.head[0])
 
   return (
-    <section className="shrink-0 border-t border-slate-200 bg-white">
+    <section className="shrink-0 border-t border-line bg-surface">
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-4 py-2 text-left transition hover:bg-slate-50"
+        className="flex w-full items-center gap-2 px-4 py-2 text-left transition hover:bg-surface-sunken"
       >
-        <Table size={13} className="text-slate-400" aria-hidden />
-        <span className="text-xs text-slate-600">数据预览</span>
-        <span className="text-xs text-slate-400">
+        <Table size={13} className="text-fg-subtle" aria-hidden />
+        <span className="text-xs text-fg-muted">数据预览</span>
+        <span className="text-xs text-fg-subtle">
           {schema.row_count} 行 × {cols.length} 列
         </span>
         <ChevronDown
           size={14}
-          className={`ml-auto text-slate-400 transition-transform ${open ? '' : '-rotate-90'}`}
+          className={`ml-auto text-fg-subtle transition-transform ${open ? '' : '-rotate-90'}`}
           aria-hidden
         />
       </button>
 
       {open && (
-        <div className="thin-scroll max-h-60 overflow-auto border-t border-slate-100 px-4 py-3">
+        <div className="thin-scroll max-h-60 overflow-auto border-t border-line-subtle px-4 py-3">
           <table className="border-collapse text-xs">
             <thead>
               <tr>
@@ -45,11 +45,11 @@ export default function DataPreview({ schema }: { schema: Schema }) {
                     title={`类型：${schema.dtypes[c] ?? '未知'}${
                       schema.missing[c] ? `，缺失 ${schema.missing[c]} 个` : ''
                     }`}
-                    className="sticky top-0 whitespace-nowrap border border-slate-200 bg-slate-100 px-2 py-1.5 text-left font-medium text-slate-700"
+                    className="sticky top-0 whitespace-nowrap border border-line bg-surface-raised px-2 py-1.5 text-left font-medium text-fg"
                   >
                     {c}
                     {schema.missing[c] ? (
-                      <span className="ml-1 text-amber-600" title={`缺失 ${schema.missing[c]} 个`}>
+                      <span className="ml-1 text-warn" title={`缺失 ${schema.missing[c]} 个`}>
                         •
                       </span>
                     ) : null}
@@ -59,9 +59,9 @@ export default function DataPreview({ schema }: { schema: Schema }) {
             </thead>
             <tbody>
               {schema.head.map((row, i) => (
-                <tr key={i} className="hover:bg-slate-50">
+                <tr key={i} className="hover:bg-surface-sunken">
                   {cols.map((c) => (
-                    <td key={c} className="whitespace-nowrap border border-slate-200 px-2 py-1 text-slate-700">
+                    <td key={c} className="whitespace-nowrap border border-line px-2 py-1 text-fg">
                       {String(row[c] ?? '')}
                     </td>
                   ))}
@@ -69,8 +69,8 @@ export default function DataPreview({ schema }: { schema: Schema }) {
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-[11px] text-slate-400">
-            带 <span className="text-amber-600">•</span> 的列有缺失值，鼠标悬停列名可看详情
+          <p className="mt-2 text-[11px] text-fg-subtle">
+            带 <span className="text-warn">•</span> 的列有缺失值，鼠标悬停列名可看详情
           </p>
         </div>
       )}

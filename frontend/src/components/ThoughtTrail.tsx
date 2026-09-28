@@ -14,12 +14,12 @@ import { chartUrl } from '../lib/api'
 
 /** 每种事件长什么样：图标 + 颜色 + 标签。 */
 const STYLES = {
-  think: { Icon: Lightbulb, label: '思考', cls: 'text-think', dot: 'bg-slate-100 text-slate-600' },
-  tool_call: { Icon: Wrench, label: '调用工具', cls: 'text-tool', dot: 'bg-blue-50 text-blue-700' },
-  observation: { Icon: FileText, label: '执行结果', cls: 'text-slate-700', dot: 'bg-slate-100 text-slate-600' },
-  error: { Icon: CircleAlert, label: '错误', cls: 'text-danger', dot: 'bg-red-50 text-red-700' },
-  stopped: { Icon: CircleStop, label: '已停止', cls: 'text-warn', dot: 'bg-amber-50 text-amber-700' },
-  answer: { Icon: CircleCheck, label: '结论', cls: 'text-ok', dot: 'bg-teal-50 text-teal-700' },
+  think: { Icon: Lightbulb, label: '思考', cls: 'text-think', dot: 'bg-surface-raised text-fg-muted' },
+  tool_call: { Icon: Wrench, label: '调用工具', cls: 'text-tool', dot: 'bg-info-soft text-info' },
+  observation: { Icon: FileText, label: '执行结果', cls: 'text-fg', dot: 'bg-surface-raised text-fg-muted' },
+  error: { Icon: CircleAlert, label: '错误', cls: 'text-danger', dot: 'bg-danger-soft text-danger' },
+  stopped: { Icon: CircleStop, label: '已停止', cls: 'text-warn', dot: 'bg-warn-soft text-warn-strong' },
+  answer: { Icon: CircleCheck, label: '结论', cls: 'text-ok', dot: 'bg-ok-soft text-ok' },
 } as const
 
 /** 长文本默认折叠 —— 否则一次搜索结果就把页面撑爆了。 */
@@ -41,8 +41,8 @@ function Collapsible({
       <pre
         className={`thin-scroll mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-2 font-mono text-[12.5px] leading-relaxed ${
           tone === 'error'
-            ? 'border-red-200 bg-red-50/70 text-red-900'
-            : 'border-slate-200 bg-slate-50 text-slate-700'
+            ? 'border-danger-line bg-danger-soft/70 text-danger-strong'
+            : 'border-line bg-surface-sunken text-fg'
         }`}
       >
         {shown}
@@ -50,7 +50,7 @@ function Collapsible({
       {needCollapse && (
         <button
           onClick={() => setExpanded((v) => !v)}
-          className="mt-1 text-xs text-slate-500 transition hover:text-slate-800"
+          className="mt-1 text-xs text-fg-muted transition hover:text-fg"
         >
           {expanded ? '收起' : `展开全部（${text.length} 字符）`}
         </button>
@@ -70,13 +70,13 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
     <li className="relative pl-9">
       {/* 时间线的竖线 —— 最后一条不画，避免悬空 */}
       {!last && (
-        <span className="absolute left-[11px] top-7 bottom-[-14px] w-px bg-slate-200" aria-hidden />
+        <span className="absolute left-[11px] top-7 bottom-[-14px] w-px bg-surface-muted" aria-hidden />
       )}
 
       {/* 节点圆点 */}
       <span
         className={`absolute left-0 top-0.5 grid size-[23px] place-items-center rounded-full ring-1 ring-inset ${
-          Failed ? 'bg-red-50 text-red-700 ring-red-200' : `${style.dot} ring-black/5`
+          Failed ? 'bg-danger-soft text-danger ring-danger-line' : `${style.dot} ring-line-subtle/5`
         }`}
         aria-hidden
       >
@@ -85,11 +85,11 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
 
       <div className="min-w-0 pb-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className={`text-xs font-medium ${Failed ? 'text-red-700' : style.cls}`}>
+          <span className={`text-xs font-medium ${Failed ? 'text-danger' : style.cls}`}>
             {Failed ? '执行失败' : style.label}
           </span>
           {ev.type === 'tool_call' && (
-            <code className="font-mono text-[12.5px] text-slate-800">{ev.tool}</code>
+            <code className="font-mono text-[12.5px] text-fg">{ev.tool}</code>
           )}
         </div>
 
@@ -122,9 +122,9 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
                 <img
                   src={chartUrl(ev.chart_id)}
                   alt="分析图表"
-                  className="max-w-sm rounded-lg border border-slate-200 bg-white transition group-hover:border-slate-400 group-hover:shadow-sm"
+                  className="max-w-sm rounded-lg border border-line bg-surface transition group-hover:border-line-hover group-hover:shadow-sm"
                 />
-                <span className="mt-1 block text-xs text-slate-500 group-hover:text-slate-800">
+                <span className="mt-1 block text-xs text-fg-muted group-hover:text-fg">
                   点击查看原图 ↗
                 </span>
               </a>
@@ -172,26 +172,26 @@ export default function ThoughtTrail({
 
   return (
     <section
-      className="my-2.5 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      className="my-2.5 overflow-hidden rounded-xl border border-line bg-surface"
       aria-label="Agent 思考过程"
     >
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left transition hover:bg-slate-50"
+        className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left transition hover:bg-surface-sunken"
       >
-        <span className="text-xs font-medium text-slate-600">思考过程</span>
-        <span className="text-xs text-slate-400">·</span>
-        <span className="text-xs text-slate-500">{steps.length} 步</span>
+        <span className="text-xs font-medium text-fg-muted">思考过程</span>
+        <span className="text-xs text-fg-subtle">·</span>
+        <span className="text-xs text-fg-muted">{steps.length} 步</span>
         {took && (
           <>
-            <span className="text-xs text-slate-400">·</span>
-            <span className="text-xs text-slate-500">{took}</span>
+            <span className="text-xs text-fg-subtle">·</span>
+            <span className="text-xs text-fg-muted">{took}</span>
           </>
         )}
         <ChevronDown
           size={15}
-          className={`ml-auto text-slate-400 transition-transform ${open ? '' : '-rotate-90'}`}
+          className={`ml-auto text-fg-subtle transition-transform ${open ? '' : '-rotate-90'}`}
           aria-hidden
         />
       </button>

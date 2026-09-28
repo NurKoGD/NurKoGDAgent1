@@ -34,10 +34,10 @@ export default function Uploader({ onLoaded }: Props) {
     return (
       <div className="flex h-full items-center justify-center p-8">
         <div className="w-full max-w-md" aria-busy="true" aria-live="polite">
-          <div className="mb-4 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3.5 py-3">
-            <LoaderCircle size={16} className="animate-spin text-slate-500" aria-hidden />
-            <span className="min-w-0 flex-1 truncate text-sm text-slate-700">{fileName}</span>
-            <span className="shrink-0 text-xs text-slate-500">正在解析…</span>
+          <div className="mb-4 flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-3">
+            <LoaderCircle size={16} className="animate-spin text-fg-muted" aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-sm text-fg">{fileName}</span>
+            <span className="shrink-0 text-xs text-fg-muted">正在解析…</span>
           </div>
           <div className="space-y-2">
             <div className="skeleton h-4 w-1/3 rounded" />
@@ -75,18 +75,18 @@ export default function Uploader({ onLoaded }: Props) {
           aria-label="选择或拖入数据文件"
           className={`flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-6 py-14 text-center transition ${
             dragging
-              ? 'border-slate-800 bg-slate-100'
-              : 'border-slate-300 bg-white hover:border-slate-500 hover:bg-slate-50'
+              ? 'border-emphasis bg-surface-raised'
+              : 'border-line-strong bg-surface hover:border-line-hover hover:bg-surface-sunken'
           }`}
         >
-          <div className="grid size-12 place-items-center rounded-xl bg-slate-100">
-            <Upload size={22} className="text-slate-600" aria-hidden />
+          <div className="grid size-12 place-items-center rounded-xl bg-surface-raised">
+            <Upload size={22} className="text-fg-muted" aria-hidden />
           </div>
           <div>
-            <p className="text-base font-medium text-slate-800">拖入文件，或点击选择</p>
-            <p className="mt-1 text-xs text-slate-500">支持 CSV、Excel（.xlsx / .xls）</p>
+            <p className="text-base font-medium text-fg">拖入文件，或点击选择</p>
+            <p className="mt-1 text-xs text-fg-muted">支持 CSV、Excel（.xlsx / .xls）</p>
           </div>
-          <div className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-400">
+          <div className="mt-1 inline-flex items-center gap-1.5 text-xs text-fg-subtle">
             <FileSpreadsheet size={13} aria-hidden />
             数据只在本机处理，不会上传到第三方
           </div>
@@ -108,13 +108,13 @@ export default function Uploader({ onLoaded }: Props) {
         {error && (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3"
+            className="mt-4 flex items-start gap-2.5 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-3"
           >
-            <TriangleAlert size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden />
+            <TriangleAlert size={16} className="mt-0.5 shrink-0 text-danger" aria-hidden />
             <div className="min-w-0">
-              <p className="text-sm text-red-800">这个文件没能读进来</p>
-              <p className="mt-0.5 text-xs break-words text-red-700">{error}</p>
-              <p className="mt-1.5 text-xs text-red-700">
+              <p className="text-sm text-danger-strong">这个文件没能读进来</p>
+              <p className="mt-0.5 text-xs break-words text-danger">{error}</p>
+              <p className="mt-1.5 text-xs text-danger">
                 请确认是 CSV 或 Excel 格式、且第一行是列名，然后重新选择。
               </p>
             </div>

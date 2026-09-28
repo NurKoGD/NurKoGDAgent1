@@ -70,11 +70,11 @@ export default function SessionList({
     // w-full + min-w-0：侧栏被拖窄时，内容跟着收缩而不是把父容器撑开
     <div className="flex h-full w-full min-w-0 flex-col">
       {onNew && (
-        <div className="shrink-0 border-b border-slate-200 p-2.5">
+        <div className="shrink-0 border-b border-line p-2.5">
           <button
             onClick={onNew}
             disabled={creating}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13px] text-slate-700 transition hover:border-slate-500 hover:bg-slate-50 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-fg transition hover:border-line-hover hover:bg-surface-sunken disabled:opacity-50"
           >
             <Plus size={14} aria-hidden />
             {creating ? '创建中…' : '新建对话'}
@@ -82,18 +82,18 @@ export default function SessionList({
         </div>
       )}
 
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3.5 py-2.5">
-        <History size={13} className="text-slate-400" aria-hidden />
-        <span className="text-xs font-medium text-slate-500">历史会话</span>
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-line px-3.5 py-2.5">
+        <History size={13} className="text-fg-subtle" aria-hidden />
+        <span className="text-xs font-medium text-fg-muted">历史会话</span>
         {sessions.length > 0 && (
-          <span className="ml-auto text-xs tabular-nums text-slate-400">{sessions.length}</span>
+          <span className="ml-auto text-xs tabular-nums text-fg-subtle">{sessions.length}</span>
         )}
       </div>
 
       {sessions.length === 0 ? (
         <div className="px-3.5 py-6 text-center">
-          <MessageSquare size={18} className="mx-auto mb-2 text-slate-300" aria-hidden />
-          <p className="text-xs text-slate-400">还没有记录</p>
+          <MessageSquare size={18} className="mx-auto mb-2 text-fg-faint" aria-hidden />
+          <p className="text-xs text-fg-subtle">还没有记录</p>
         </div>
       ) : (
         // overflow-x-hidden：只让列表竖向滚，不要出现横向滚动条
@@ -116,19 +116,19 @@ export default function SessionList({
                       }}
                       onBlur={() => commitRename(s.id)}
                       aria-label="会话标题"
-                      className="min-w-0 flex-1 rounded-md border border-slate-400 px-2 py-1 text-[13px]"
+                      className="min-w-0 flex-1 rounded-md border border-line-hover px-2 py-1 text-[13px]"
                     />
                     <button
                       onClick={() => commitRename(s.id)}
                       aria-label="保存标题"
-                      className="grid size-7 shrink-0 place-items-center rounded-md text-teal-700 transition hover:bg-teal-50"
+                      className="grid size-7 shrink-0 place-items-center rounded-md text-ok transition hover:bg-ok-soft"
                     >
                       <Check size={14} aria-hidden />
                     </button>
                     <button
                       onClick={() => setEditingId(null)}
                       aria-label="取消"
-                      className="grid size-7 shrink-0 place-items-center rounded-md text-slate-500 transition hover:bg-slate-100"
+                      className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted transition hover:bg-surface-raised"
                     >
                       <X size={14} aria-hidden />
                     </button>
@@ -142,21 +142,21 @@ export default function SessionList({
             if (confirmId === s.id) {
               return (
                 <li key={s.id} className="px-2 py-1">
-                  <div className="rounded-lg border border-red-200 bg-red-50 px-2 py-1.5">
-                    <p className="mb-1.5 text-[12px] text-red-800">删除这个对话？不可恢复</p>
+                  <div className="rounded-lg border border-danger-line bg-danger-soft px-2 py-1.5">
+                    <p className="mb-1.5 text-[12px] text-danger-strong">删除这个对话？不可恢复</p>
                     <div className="flex gap-1">
                       <button
                         onClick={() => {
                           setConfirmId(null)
                           onDelete(s.id)
                         }}
-                        className="rounded-md bg-red-600 px-2 py-1 text-[12px] text-white transition hover:bg-red-700"
+                        className="rounded-md bg-danger-emphasis px-2 py-1 text-[12px] text-on-emphasis transition hover:bg-danger-emphasis-hover"
                       >
                         删除
                       </button>
                       <button
                         onClick={() => setConfirmId(null)}
-                        className="rounded-md border border-red-200 bg-white px-2 py-1 text-[12px] text-red-700 transition hover:bg-red-100"
+                        className="rounded-md border border-danger-line bg-surface px-2 py-1 text-[12px] text-danger transition hover:bg-danger-soft-strong"
                       >
                         取消
                       </button>
@@ -172,18 +172,18 @@ export default function SessionList({
                   onClick={() => onPick(s)}
                   aria-current={active ? 'true' : undefined}
                   className={`flex w-full flex-col gap-0.5 py-2 pr-14 pl-3.5 text-left transition ${
-                    active ? 'bg-slate-100' : 'hover:bg-slate-50'
+                    active ? 'bg-surface-raised' : 'hover:bg-surface-sunken'
                   }`}
                 >
                   <span
                     className={`truncate text-[13px] leading-snug ${
-                      active ? 'font-medium text-slate-900' : 'text-slate-700'
+                      active ? 'font-medium text-fg-strong' : 'text-fg'
                     }`}
                     title={s.title}
                   >
                     {s.title}
                   </span>
-                  <span className="text-[11px] text-slate-400">{ago(s.created_at)}</span>
+                  <span className="text-[11px] text-fg-subtle">{ago(s.created_at)}</span>
                 </button>
 
                 {/* 按钮常驻、低调 —— 不做成"悬停才出现"：
@@ -198,7 +198,7 @@ export default function SessionList({
                     }}
                     aria-label={`重命名「${s.title}」`}
                     title="重命名"
-                    className="grid size-6 place-items-center rounded-md text-slate-400 transition hover:bg-slate-200 hover:text-slate-700"
+                    className="grid size-6 place-items-center rounded-md text-fg-subtle transition hover:bg-surface-muted hover:text-fg"
                   >
                     <Pencil size={12} aria-hidden />
                   </button>
@@ -210,7 +210,7 @@ export default function SessionList({
                     }}
                     aria-label={`删除「${s.title}」`}
                     title="删除"
-                    className="grid size-6 place-items-center rounded-md text-slate-400 transition hover:bg-red-100 hover:text-red-700"
+                    className="grid size-6 place-items-center rounded-md text-fg-subtle transition hover:bg-danger-soft-strong hover:text-danger"
                   >
                     <Trash2 size={12} aria-hidden />
                   </button>

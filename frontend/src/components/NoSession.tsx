@@ -20,24 +20,24 @@ export default function NoSession({
   return (
     <div className="flex h-full items-center justify-center p-8">
       <div className="max-w-sm text-center">
-        <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-slate-100">
-          <MessageSquarePlus size={20} className="text-slate-400" aria-hidden />
+        <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-surface-raised">
+          <MessageSquarePlus size={20} className="text-fg-subtle" aria-hidden />
         </div>
-        <p className="text-sm text-slate-600">当前没有打开任何对话</p>
-        <p className="mt-1 text-xs text-slate-400">
+        <p className="text-sm text-fg-muted">当前没有打开任何对话</p>
+        <p className="mt-1 text-xs text-fg-subtle">
           左侧可以选一个历史会话，或者开一个新的
         </p>
         <div className="mt-5 flex justify-center gap-2">
           <button
             onClick={onNew}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-sm text-white transition hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emphasis px-3.5 py-2 text-sm text-on-emphasis transition hover:bg-emphasis-hover"
           >
             <MessageSquarePlus size={14} aria-hidden />
             新建对话
           </button>
           <button
             onClick={onChangeData}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-700 transition hover:border-slate-500 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3.5 py-2 text-sm text-fg transition hover:border-line-hover hover:bg-surface-sunken"
           >
             <FolderOpen size={14} aria-hidden />
             换数据
