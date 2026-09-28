@@ -182,6 +182,30 @@ class AnswerEvent(Event):
     #       （见 agent.py 的 FORCE_ANSWER_PROMPT）。
     truncated: bool = False
 
+    # ── 变量代入（见 backend/placeholders.py）──────────────
+    #
+    # 为什么加字段、不加事件？
+    #   因为约束是「一轮运行只产生一个终态事件」。
+    #   要同时表达两件事时，加字段，不要加事件。
+    #
+    # 默认值全是空的 —— 老会话从库里恢复出来时没有这些字段，
+    # Pydantic 的默认值让它们安全退化成「完全没做代入」，前端不会崩。
+
+    # 成功由代码变量代入的数字有几个 —— 绿条的依据
+    substituted_count: int = 0
+
+    # 代入失败的占位符（变量不存在、格式说明符不合法）。
+    # **不能静默吞掉** —— 正文里对应位置已显示「（取值失败）」。
+    placeholder_errors: list[str] = Field(default_factory=list)
+
+    # 模型自己直接写出来的阿拉伯数字（违反格式要求）。
+    # 第一步只记录（用来量化），第二步用它触发重试。
+    bare_numbers: list[str] = Field(default_factory=list)
+
+    # 这份结论被要求重写了几次。第一步恒为 0 —— 字段先占位，
+    # 免得第二步再改一次事件契约。
+    revisions: int = 0
+
 
 class ErrorEvent(Event):
     """系统级错误（不是工具报错，是系统本身出问题了）。

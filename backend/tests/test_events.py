@@ -28,3 +28,28 @@ def test_to_sse_returns_event_name_and_json_payload():
     payload = json.loads(data)
     assert payload["text"] == "hi"
     assert payload["seq"] == 4
+
+
+def test_answer_event_substitution_defaults():
+    """老数据（数据库里存的）没有这些字段，默认值必须让它安全退化。"""
+    e = AnswerEvent(seq=1, session_id="s", text="你好")
+    assert e.substituted_count == 0
+    assert e.placeholder_errors == []
+    assert e.bare_numbers == []
+    assert e.revisions == 0
+
+
+def test_answer_event_substitution_roundtrip():
+    e = AnswerEvent(
+        seq=1,
+        session_id="s",
+        text="占比 10.11%",
+        substituted_count=3,
+        placeholder_errors=["{{june}} → NameError"],
+        bare_numbers=["9.7"],
+        revisions=0,
+    )
+    back = AnswerEvent.model_validate_json(e.model_dump_json())
+    assert back.substituted_count == 3
+    assert back.placeholder_errors == ["{{june}} → NameError"]
+    assert back.bare_numbers == ["9.7"]
