@@ -396,3 +396,18 @@ def test_verified_answer_has_empty_unverified_list(ctx):
     events = list(run_analysis("总额", llm, ctx))
     answer = [e for e in events if isinstance(e, AnswerEvent)][-1]
     assert answer.unverified == []
+
+
+def test_system_prompt_requires_placeholders():
+    """提示词必须带上占位符规矩 —— 否则模型会照旧直接写数字。"""
+    df = pd.DataFrame({"月份": [1], "金额": [3200]})
+    prompt = build_system_prompt(df)
+    assert "{{变量名}}" in prompt
+    assert "绝对不要自己写任何阿拉伯数字" in prompt
+    assert "变量必须是你真的创建过的" in prompt
+
+
+def test_force_answer_prompt_reminds_placeholders():
+    """步数跑满被逼作答时也要记得用占位符，否则那条结论全是裸数字。"""
+    from backend.agent import FORCE_ANSWER_PROMPT
+    assert "{{" in FORCE_ANSWER_PROMPT
