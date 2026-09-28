@@ -343,3 +343,126 @@
 .thin-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ══════════════════════════════════════════════════════════════
+   结论气泡里的 Markdown 排版（.md-body）
+
+   为什么不用 @tailwindcss/typography 的 prose 类？
+     它自带一整套颜色 + prose-invert 深色方案，会和我们的 token 体系打架 ——
+     等于为了排版再引入一套配色真相。手写这几十行更省事也更一致。
+
+   ⚠️ 这里只准用 token，不准写裸颜色 —— 有守卫盯着（style-guards.test.mjs），
+      写了裸十六进制测试会红。
+   ══════════════════════════════════════════════════════════════ */
+
+.md-body {
+  line-height: 1.7;
+}
+
+/* 首尾元素不要多余的外边距 —— 否则气泡上下会莫名多出一截空白 */
+.md-body > *:first-child { margin-top: 0; }
+.md-body > *:last-child { margin-bottom: 0; }
+
+.md-body p { margin: 0.55rem 0; }
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4 {
+  margin: 1.1rem 0 0.45rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg-strong);
+}
+.md-body h1 { font-size: 1.125rem; }
+.md-body h2 { font-size: 1.0625rem; }
+.md-body h3 { font-size: 1rem; }
+.md-body h4 { font-size: 0.9375rem; }
+
+.md-body strong { font-weight: 600; color: var(--fg-strong); }
+.md-body em { font-style: italic; }
+.md-body del { color: var(--fg-subtle); }
+
+.md-body ul,
+.md-body ol {
+  margin: 0.55rem 0;
+  padding-left: 1.3rem;
+}
+.md-body ul { list-style: disc; }
+.md-body ol { list-style: decimal; }
+.md-body li { margin: 0.25rem 0; }
+.md-body li::marker { color: var(--fg-subtle); }
+/* 嵌套列表收紧一点，免得越缩越散 */
+.md-body li > ul,
+.md-body li > ol { margin: 0.2rem 0; }
+
+.md-body code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875em;
+}
+
+.md-body pre {
+  margin: 0.6rem 0;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  overflow-x: auto;
+}
+.md-body pre code {
+  padding: 0;
+  background: none;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+/* 表格：外面那层容器负责横向滚动（见 Markdown.tsx） */
+.md-table-wrap {
+  margin: 0.7rem 0;
+  overflow-x: auto;
+}
+.md-table-wrap table {
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.md-body th,
+.md-body td {
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;   /* 表格里不折行，靠容器横滚 —— 折了反而难读 */
+}
+.md-body th {
+  background: var(--surface-sunken);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.md-body blockquote {
+  margin: 0.6rem 0;
+  padding-left: 0.8rem;
+  border-left: 3px solid var(--line-strong);
+  color: var(--fg-muted);
+}
+
+.md-body a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-body hr {
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* 图片：模型偶尔会贴图（目前不会，留个底） */
+.md-body img {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}

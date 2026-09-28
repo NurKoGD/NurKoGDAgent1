@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAnalysis, type Turn } from '../hooks/useAnalysis'
+import Markdown from './Markdown'
 import ThoughtTrail from './ThoughtTrail'
 
 const EXAMPLES = [
@@ -124,8 +125,12 @@ function TurnView({
               </div>
             )}
 
-            <div className="whitespace-pre-wrap text-sm leading-relaxed text-fg">
-              {turn.answer}
+            {/* ⚠️ 这里原来用 whitespace-pre-wrap 当纯文本渲染，
+                但模型输出的是 Markdown（## 标题 / **粗体** / | 表格 |），
+                结果那些符号全成了字面量。交给 Markdown 组件渲染。
+                样式在 index.css 的 .md-body 里，全走 token、跟着主题走。 */}
+            <div className="text-sm text-fg">
+              <Markdown>{turn.answer}</Markdown>
             </div>
 
             {/* ── 数字核验结果 ★ 本项目的核心主张 ──

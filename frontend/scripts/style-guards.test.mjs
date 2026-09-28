@@ -119,3 +119,36 @@ test('实心块上的文字对比度要达到 WCAG AA（4.5:1）', () => {
   }
   assert.deepEqual(bad, [], `对比度不达标：\n  ${bad.join('\n  ')}`)
 })
+
+// ── Markdown 结论的接线守卫 ───────────────────────────────
+//
+// ⚠️ 说实话：这个文件测的是"接线还在不在"，**不是"渲染出来好不好看"**。
+//    Markdown 实际渲染成什么样子，只能靠眼睛看（react-markdown 是 .tsx，
+//    node --test 跑不了 JSX）。写这两条是为了防"有人重构时把插件摘了，
+//    表格静默变成一堆竖线"这种没人会立刻发现的退化。
+
+test('结论用的 Markdown 组件必须挂上 remarkGfm，否则表格渲染不出来', () => {
+  // ⚠️ 先剥掉注释再判 —— 不然下面那句"不要加 rehype-raw"的**说明**会把自己绊倒。
+  //    （这个假阳性是实测踩到的，不是假想。）
+  const src = readFileSync(join(SRC, 'components/Markdown.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  assert.match(src, /remarkPlugins=\{\[remarkGfm\]\}/, 'remarkGfm 没挂上 —— 表格会退化成纯文本')
+  // 安全底线：绝不能引入 raw HTML 渲染
+  assert.ok(!/rehype-raw|rehypeRaw/.test(src), '加了 raw HTML 渲染 = 把模型输出当代码执行')
+})
+
+test('index.css 必须给 Markdown 的元素配好样式', () => {
+  // 没有这些规则的话，标题会跟正文一样大、表格没有边框 ——
+  // 渲染是"成功"了，但看起来像坏了。
+  const need = [
+    '.md-body h1', '.md-body h2', '.md-body h3',
+    '.md-body ul', '.md-body ol', '.md-body li',
+    '.md-body code', '.md-body pre',
+    '.md-table-wrap', '.md-body th', '.md-body td',
+    '.md-body strong', '.md-body blockquote', '.md-body a',
+  ]
+  const missing = need.filter((sel) => !CSS.includes(sel))
+  assert.deepEqual(missing, [], `缺这些规则：${missing.join(', ')}`)
+})
