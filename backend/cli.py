@@ -79,27 +79,43 @@ def main(argv: list[str]) -> int:
         elif isinstance(event, AnswerEvent):
             print(f"\n{icon} {event.text}")
 
-            # 被步数上限截断的提示 —— 放在核验之前，
-            # 因为"这份结论本身就不完整"比"某个数字没出处"更要紧。
+            # 被步数上限截断的提示 —— 放在最前，
+            # 因为"这份结论本身就不完整"比别的都更要紧。
             if event.truncated:
                 print(
                     "\n   ⚠️  已达步数上限，以上是 Agent 用已掌握的信息"
                     "给出的结论，可能不完整。"
                 )
 
-            # 数字核验 —— 本项目的核心主张
-            if event.unverified:
+            # ── 变量代入 ★ 本项目的核心主张 ──
+            # 三种状态，和网页端 ChatPanel 的文案保持一致
+            if event.placeholder_errors or event.bare_numbers:
+                # 降级态：没完全走代入
+                print("\n   ⚠️  这条结论未完全由代码代入")
+                if event.bare_numbers:
+                    print(
+                        f"       · {len(event.bare_numbers)} 处数字由模型直接写出："
+                        f"{'、'.join(event.bare_numbers)}"
+                    )
+                if event.placeholder_errors:
+                    print(f"       · {len(event.placeholder_errors)} 个变量取值失败："
+                          f"{'；'.join(event.placeholder_errors)}")
+                # 老核验：只有在确有未溯源数字时才提。
+                # ⚠️ 不能无条件打 —— 否则会变成「⚠️ 未完全代入」+「✅ 都可溯源」
+                #    自相矛盾，而那句 ✅ 正是本功能要拿掉的弱断言。
+                if event.unverified:
+                    print(f"\n       {len(event.unverified)} 个数字未经计算验证："
+                          f"{'、'.join(event.unverified)}")
+                    print("       这些数字没有出现在任何代码执行输出中，建议复核。")
+                if event.unverified_minor:
+                    print(f"       ℹ️  未溯源的小整数："
+                          f"{'、'.join(event.unverified_minor)}（通常只是计数）")
+            elif event.substituted_count:
+                # 完全代入态
                 print(
-                    f"\n   ⚠️  未经计算验证的数字：{event.unverified}\n"
-                    f"       这些数字没有出现在任何代码执行输出中，"
-                    f"可能由模型推算得出，建议复核。"
+                    f"\n   ✅ 结论正文中 {event.substituted_count} 个数字"
+                    f"均由代码变量代入（模型未直接书写数字）"
                 )
-            elif event.verified_count:
-                print(
-                    f"\n   ✅ 结论中 {event.verified_count} 个数字均可追溯到代码执行输出"
-                )
-            if event.unverified_minor:
-                print(f"   ℹ️  未溯源的小整数：{event.unverified_minor}（通常只是计数）")
 
         elif isinstance(event, StoppedEvent):
             print(f"\n{icon} 已停止：{event.reason}")
