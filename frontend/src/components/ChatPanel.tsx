@@ -243,7 +243,7 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
             不限制的话，宽屏上一行文字能拉到 1300px+ ——
             眼睛扫完一行要横跨整个屏幕，读起来非常累。
             人眼舒适的行长大约 60-75 个字符，对应 768px 左右。 */}
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="mx-auto w-full max-w-[var(--reading-width)]">
           {loadingHistory && (
             <div className="space-y-3" aria-busy="true" aria-label="正在载入历史">
               <div className="skeleton h-9 w-40 rounded-lg" />
@@ -280,7 +280,7 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
 
       <div className="shrink-0 border-t border-line bg-surface px-4 py-3 sm:px-6 sm:py-4">
         {/* 输入框和上面的对话列对齐 —— 宽度不一致会显得散 */}
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="mx-auto w-full max-w-[var(--reading-width)]">
         {running && (
           <div className="mb-2.5">
             <RunningBar startedAt={startedAt || Date.now()} onStop={() => void stop()} />

@@ -98,7 +98,9 @@ export default function SessionList({
       ) : (
         // overflow-x-hidden：只让列表竖向滚，不要出现横向滚动条
         // （注意这里要用 JS 注释 —— 三元分支必须是单个表达式，塞不了 {/* */}）
-        <ul className="thin-scroll flex-1 overflow-x-hidden overflow-y-auto py-1">
+        // pb-14 = 56px：给左下角那个悬浮齿轮让位，
+        // 否则最后一条会话会被它压住点不到（同样是 JS 注释，理由见上）
+        <ul className="thin-scroll flex-1 overflow-x-hidden overflow-y-auto pt-1 pb-14">
           {sessions.map((s) => {
             const active = s.id === currentId
 

@@ -5,6 +5,7 @@ import DataPreview from './components/DataPreview'
 import NoSession from './components/NoSession'
 import ResizeHandle from './components/ResizeHandle'
 import SessionList from './components/SessionList'
+import SettingsPanel from './components/SettingsPanel'
 import Uploader from './components/Uploader'
 import {
   createSession,
@@ -300,6 +301,20 @@ export default function App() {
           {dataset && <DataPreview schema={dataset.schema} />}
         </div>
       </main>
+      {/* 左下角悬浮设置入口。放在最外层，不随主区域滚动。
+
+          ⚠️ 移动端抽屉（fixed z-30）从左边滑出时会盖住这个齿轮，
+             而且齿轮 z-40 反而会浮在抽屉上面 —— 两个浮层打架。
+             所以在"窄屏 + 抽屉打开"时把它藏起来。
+
+             为什么用 hidden lg:block 而不是直接条件渲染：
+             桌面端 sidebarOpen 也可能是 true，但桌面端侧栏是**静态**的
+             （不是抽屉），没有冲突，齿轮不该跟着消失。
+             lg:block 正好表达"只有窄屏才受这个条件影响"。 */}
+      <div className={sidebarOpen ? 'hidden lg:block' : ''}>
+        <SettingsPanel />
+      </div>
+
     </div>
   )
 }
