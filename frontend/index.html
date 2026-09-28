@@ -4,6 +4,33 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 防 FOUC：在页面绘制之前就把主题类设好。
+         为什么必须内联在这里？—— React 挂载要等 JS 下载 + 执行，
+         那时第一帧已经画完了。深色模式用户会先看到一闪的白屏。
+         这段代码必须**同步、尽早**执行，所以内联且不 defer。
+         读不到设置（隐私模式）就什么都不做，用 CSS 里的浅色默认值。 -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('theme') || 'system'
+          var dark =
+            t === 'dark' ||
+            (t === 'system' &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          var r = document.documentElement
+          r.classList.add(dark ? 'dark' : 'light')
+          var size = parseInt(localStorage.getItem('fontSize'), 10)
+          if (size >= 14 && size <= 18) {
+            r.style.setProperty('--app-font-size', size + 'px')
+          }
+          var w = localStorage.getItem('readingWidth')
+          var widths = { narrow: '40rem', normal: '48rem', wide: '56rem' }
+          if (w && widths[w]) r.style.setProperty('--reading-width', widths[w])
+        } catch (e) {
+          /* 隐私模式：读不到就用 CSS 里的默认值，不打扰用户 */
+        }
+      })()
+    </script>
     <title>数据分析助手</title>
   </head>
   <body>
