@@ -28,7 +28,11 @@ import re
 from dataclasses import dataclass
 
 # 匹配数字：可带千分位逗号、可带小数部分
-_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+#
+# ⚠️ 公开（不带下划线）：placeholders.py 要用同一个正则找"模型自己写的数字"。
+#    两边各写一份的话早晚会漂移成一个匹配千分位、一个不匹配 ——
+#    而这正是本项目反复强调的那类静默不一致。
+NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 # 相对误差容忍度。
 # 为什么需要：模型可能把 5599.87 写成 "约 5600"，
@@ -47,7 +51,7 @@ def _extract(text: str) -> list[tuple[float, int]]:
     为什么要记小数位数？—— 见 `_matches` 里的对齐比较。
     """
     out: list[tuple[float, int]] = []
-    for m in _NUMBER_RE.finditer(text):
+    for m in NUMBER_RE.finditer(text):
         raw = m.group().replace(",", "")
         try:
             val = float(raw)
