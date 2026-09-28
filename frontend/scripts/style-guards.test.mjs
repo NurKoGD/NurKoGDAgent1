@@ -167,12 +167,11 @@ test('ChatPanel 必须实现三种状态，且不能再用盾牌图标', () => {
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
 
-  assert.match(src, /substitutedCount > 0/, '完全代入态没了')
-  assert.match(
-    src,
-    /placeholderErrors\.length > 0 \|\| turn\.bareNumbers\.length > 0/,
-    '降级态没了',
-  )
+  // 三种状态现在由纯函数 answerStatus() 判定（在 lib/turns.ts，那边有单测），
+  // 这里只钉"三种分支都接上了"。
+  assert.match(src, /answerStatus\(turn\) === 'substituted'/, '完全代入态没了')
+  assert.match(src, /answerStatus\(turn\) === 'degraded'/, '降级说明没了')
+  assert.match(src, /answerStatus\(turn\) === 'none'/, '"什么都不显示"的分支没了')
   assert.match(src, /turn\.unverified\.length > 0/, '老核验条没了')
   // 盾牌图标暗示"认证通过"，是过度承诺 —— 必须不在
   assert.ok(!/ShieldCheck/.test(src), 'ShieldCheck 盾牌图标不能再用（那是过度承诺）')

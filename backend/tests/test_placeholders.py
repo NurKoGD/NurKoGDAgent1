@@ -155,3 +155,41 @@ def test_bare_namespace_has_no_builtins():
     r = fill("长度 {{len([1, 2])}}", {})
     assert r.text == "长度 （取值失败）"
     assert "NameError" in r.errors[0]
+
+
+# ══════════════════════════════════════════════════════════════
+# 代码块里的占位符 —— 终审 I-3
+# ══════════════════════════════════════════════════════════════
+
+def test_placeholder_inside_inline_code_is_reported():
+    """★ 被反引号包住的占位符会**原样漏给用户**，而 errors 是空的。
+
+    代码块要原样保留（不能代入）—— 但**不能让 {{}} 静默漏给用户**。
+    Global Constraint 4 明确禁止；而且 errors 空的话，
+    三态判定看到两个列表都空，界面**什么都不显示**，
+    用户就那么看着正文里摊着 {{ratio:.2%}}。
+    """
+    r = fill("全年占比 `{{ratio:.2%}}`，比 3 月高。", {"ratio": 0.101058})
+    assert r.filled == 0            # 代码块里的不代入（原样保留）
+    assert r.errors, "漏给用户了还不报错 —— 界面会什么都不显示"
+    assert "{{ratio:.2%}}" in r.errors[0]
+
+
+def test_placeholder_inside_fenced_block_is_reported():
+    r = fill("计算如下：\n\n```text\n{{ratio:.2%}}\n```\n以上。", {"ratio": 0.101058})
+    assert r.filled == 0
+    assert r.errors
+    assert "{{ratio:.2%}}" in r.errors[0]
+
+
+def test_malformed_placeholder_does_not_false_accuse():
+    """★ 终审 I-4：少一个右括号的占位符，会把格式说明符里的数字
+    **误报**成"模型自己写的数字"。
+
+    `{{ratio:.2%}` 里那个 `2` 是格式说明符的一部分，模型从没写过它。
+    而本项目自己立的规矩是「宁可漏不可误报」—— 这是反着来的，
+    而且会变成用户看到的一句凭空指控。
+    """
+    r = fill("占比 {{ratio:.2%}", {"ratio": 0.101058})
+    assert r.text == "占比 {{ratio:.2%}"          # 不匹配就原样保留（对）
+    assert r.bare_numbers == [], f"凭空指控：{r.bare_numbers}"

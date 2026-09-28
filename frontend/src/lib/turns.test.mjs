@@ -6,7 +6,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveTurns } from './turns.ts'
+import { answerStatus, deriveTurns, emptyTurn } from './turns.ts'
 
 const answerEvent = (extra) => ({
   seq: 1,
@@ -37,4 +37,40 @@ test('老数据没有这些字段时退化成空，不崩', () => {
   assert.equal(turns[0].substitutedCount, 0)
   assert.deepEqual(turns[0].bareNumbers, [])
   assert.deepEqual(turns[0].placeholderErrors, [])
+})
+
+// ── 显示状态判定 ──────────────────────────────────────────
+//
+// 抽成纯函数就是为了这几条能测 —— 判断写在 JSX 里时根本测不了，
+// 而 I-2 那个回归（老会话的琥珀警告整条消失）正是这么漏出去的。
+
+test('完全代入 → substituted', () => {
+  assert.equal(answerStatus({ ...emptyTurn('q'), substitutedCount: 3 }), 'substituted')
+})
+
+test('有裸数字或取值失败 → degraded', () => {
+  assert.equal(
+    answerStatus({ ...emptyTurn('q'), substitutedCount: 3, bareNumbers: ['9.7'] }),
+    'degraded',
+  )
+  assert.equal(
+    answerStatus({ ...emptyTurn('q'), placeholderErrors: ['{{x}} → NameError'] }),
+    'degraded',
+  )
+})
+
+test('★ 老数据：没有代入字段但 unverified 非空 → legacy，琥珀条不能消失', () => {
+  // 本功能上线前落库的 answer 事件没有 substituted_count / bare_numbers /
+  // placeholder_errors，但 unverified 是有值的。「这条结论有几个数字要复核」
+  // 是产品的核心信号，不能在存量数据上静默消失。
+  const t = { ...emptyTurn('q'), unverified: ['114.5', '0.2', '7.3'], verifiedCount: 32 }
+  assert.equal(answerStatus(t), 'legacy')
+})
+
+test('老数据且 unverified 为空 → none（不显示任何状态条）', () => {
+  assert.equal(answerStatus({ ...emptyTurn('q'), verifiedCount: 32 }), 'none')
+})
+
+test('什么都没有 → none', () => {
+  assert.equal(answerStatus(emptyTurn('q')), 'none')
 })

@@ -119,3 +119,28 @@ export function deriveTurns(events: AgentEvent[]): Turn[] {
 
   return turns
 }
+
+/** 结论下方那条状态条该显示什么。 */
+export type AnswerStatus =
+  | 'substituted' // 全部由代码变量代入 —— 绿条
+  | 'degraded'    // 未完全代入（有裸数字或取值失败）—— 警告 + 老核验
+  | 'legacy'      // 老数据：没有代入信息，但老核验有话说 —— 老核验条
+  | 'none'        // 没什么可显示的
+
+/**
+ * 判断该显示哪种状态条。
+ *
+ * **为什么抽成纯函数**：判断原本写在 ChatPanel 的 JSX 里，根本测不了 ——
+ * 而下面 `legacy` 那条分支就是这么漏出去的（终审 I-2）。
+ *
+ * ⚠️ `legacy` 这条**不能省**：本功能上线前落库的 answer 事件
+ * 没有 substituted_count / bare_numbers / placeholder_errors，
+ * 但 unverified 是有值的。少了它，「这条结论有几个数字要复核」
+ * 会在**存量数据上静默消失** —— 而那正是本产品的核心信号。
+ */
+export function answerStatus(t: Turn): AnswerStatus {
+  if (t.placeholderErrors.length > 0 || t.bareNumbers.length > 0) return 'degraded'
+  if (t.substitutedCount > 0) return 'substituted'
+  if (t.unverified.length > 0) return 'legacy'
+  return 'none'
+}

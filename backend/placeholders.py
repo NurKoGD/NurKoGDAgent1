@@ -29,6 +29,16 @@ from backend.audit import NUMBER_RE
 #    （计划里给的 `[^}:]+` 会匹配空名，是计划缺陷；此处按行为要求收紧。）
 PLACEHOLDER = re.compile(r"\{\{\s*([^\s}:][^}:]*)\s*(?::([^}]+))?\}\}")
 
+# 查裸数字时用的掩蔽 —— **比 PLACEHOLDER 宽松**，故意如此。
+#
+# 为什么不能直接用 PLACEHOLDER 清空：像 `{{ratio:.2%}`（少一个右括号）
+# 这种畸形占位符**匹配不上** PLACEHOLDER，于是它格式说明符里的 `2`
+# 会被当成"模型自己写的数字"—— 一句凭空指控。
+# 本项目自己立的规矩是「宁可漏不可误报」，所以扫描这边宁可多遮一点。
+#
+# 只用于扫描，**不影响代入**（代入仍然只认严格的 PLACEHOLDER）。
+SCAN_MASK = re.compile(r"\{\{[^}\n]*\}?")
+
 # 合法的变量名（用于区分"变量名"和"表达式"）
 IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
 
@@ -112,7 +122,9 @@ def fill(answer: str, namespace: dict) -> FillResult:
     #        → 正常结论被判违规
     #
     #    只有"清空后查"两种坑都绕开。
-    result.bare_numbers = NUMBER_RE.findall(PLACEHOLDER.sub("", text))
+    #    用 SCAN_MASK（比 PLACEHOLDER 宽松）而不是 PLACEHOLDER ——
+    #    畸形占位符匹配不上严格正则，它格式说明符里的数字会被误判。
+    result.bare_numbers = NUMBER_RE.findall(SCAN_MASK.sub("", text))
 
     # ── ② 再代入 ──────────────────────────────────────
     #
@@ -145,4 +157,17 @@ def fill(answer: str, namespace: dict) -> FillResult:
 
     # ── ③ 代码块原样拼回 ───────────────────────────────
     result.text = _restore_code(text, blocks)
+
+    # ── ④ 代码块里的占位符要报出来 ─────────────────────
+    #
+    # 代码块**不能代入**（要原样保留，否则显示出来的代码是错的），
+    # 但也**不能让 {{}} 静默漏给用户** —— 那违反 Global Constraint 4。
+    #
+    # ⚠️ 不报的话后果更糟：正文里摊着 {{ratio:.2%}}，而 errors 是空的、
+    #    bare_numbers 也是空的 → 三态判定看到两个列表都空 → **界面什么都不显示**。
+    #    用户就那么看着一行插值语法，系统一句话都不说。
+    for raw in blocks.values():
+        for m in PLACEHOLDER.finditer(raw):
+            result.errors.append(f"{m.group(0)} 在代码块里，未代入")
+
     return result

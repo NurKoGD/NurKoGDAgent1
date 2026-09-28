@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAnalysis, type Turn } from '../hooks/useAnalysis'
+import { answerStatus } from '../lib/turns'
 import Markdown from './Markdown'
 import ThoughtTrail from './ThoughtTrail'
 
@@ -135,44 +136,51 @@ function TurnView({
 
             {/* ── 变量代入 ★ 本项目的核心主张 ──
                 结论里的数字由代码变量代入，而不是模型自己写。
+                状态判定在 lib/turns.ts 的 answerStatus()（纯函数，可测）。
                 见 backend/placeholders.py */}
 
-            {/* 完全代入态 */}
-            {turn.placeholderErrors.length === 0 &&
-            turn.bareNumbers.length === 0 &&
-            turn.substitutedCount > 0 ? (
+            {answerStatus(turn) === 'substituted' ? (
+              /* 完全代入态 */
               <div className="mt-3 flex items-center gap-1.5 border-t border-ok-line pt-2 text-xs text-ok">
                 {/* ⚠️ 这里原本是 ShieldCheck（盾牌）—— 拿掉了。
                     盾牌暗示"认证通过"，而这条只断言"数字由代码变量代入"。 */}
                 <Calculator size={13} aria-hidden />
                 结论正文中 {turn.substitutedCount} 个数字均由代码变量代入（模型未直接书写数字）
               </div>
-            ) : turn.placeholderErrors.length > 0 || turn.bareNumbers.length > 0 ? (
-              /* 降级态：没完全走代入 */
+            ) : answerStatus(turn) === 'none' ? null : (
               <div className="mt-3 border-t border-warn-line pt-2.5 text-xs">
-                <div className="flex items-start gap-2">
-                  <TriangleAlert size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
-                  <div className="min-w-0 text-warn-strong">
-                    <p className="font-medium">这条结论未完全由代码代入</p>
-                    {turn.bareNumbers.length > 0 && (
-                      <p className="mt-0.5 leading-relaxed">
-                        · {turn.bareNumbers.length} 处数字由模型直接写出：
-                        <span className="font-mono">{turn.bareNumbers.join('、')}</span>
-                      </p>
-                    )}
-                    {turn.placeholderErrors.length > 0 && (
-                      <p className="mt-0.5 leading-relaxed">
-                        · {turn.placeholderErrors.length} 个变量取值失败（见正文标注）
-                      </p>
-                    )}
+                {/* 降级说明：只有 degraded 才有（legacy 是"没有代入信息"，不是"没代入"）*/}
+                {answerStatus(turn) === 'degraded' && (
+                  <div className="flex items-start gap-2">
+                    <TriangleAlert size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                    <div className="min-w-0 text-warn-strong">
+                      <p className="font-medium">这条结论未完全由代码代入</p>
+                      {turn.bareNumbers.length > 0 && (
+                        <p className="mt-0.5 leading-relaxed">
+                          · {turn.bareNumbers.length} 处数字由模型直接写出：
+                          <span className="font-mono">{turn.bareNumbers.join('、')}</span>
+                        </p>
+                      )}
+                      {turn.placeholderErrors.length > 0 && (
+                        <p className="mt-0.5 leading-relaxed">
+                          · {turn.placeholderErrors.length} 个变量取值失败（见正文标注）
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
-                {/* 老核验：⚠️ 只在确有未溯源数字时才出现。
-                    否则会变成「⚠️ 未完全代入」+「✅ 都可溯源」自相矛盾，
-                    而那句 ✅ 正是本功能要拿掉的弱断言。 */}
+                {/* 老核验：degraded 与 legacy 共用。
+                    ⚠️ 只在确有未溯源数字时才出现 —— 否则会变成
+                    「⚠️ 未完全代入」+「✅ 都可溯源」自相矛盾。 */}
                 {turn.unverified.length > 0 && (
-                  <div className="mt-2 flex items-start gap-2 border-t border-warn-line pt-2">
+                  <div
+                    className={
+                      answerStatus(turn) === 'degraded'
+                        ? 'mt-2 flex items-start gap-2 border-t border-warn-line pt-2'
+                        : 'flex items-start gap-2'
+                    }
+                  >
                     <TriangleAlert size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
                     <div className="min-w-0 text-warn-strong">
                       <p className="font-medium">
@@ -186,7 +194,7 @@ function TurnView({
                   </div>
                 )}
               </div>
-            ) : null}
+            )}
           </div>
         )}
 

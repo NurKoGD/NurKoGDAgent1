@@ -134,7 +134,15 @@ def render_substitution(title: str, desc: str, ns: dict, answer: str) -> None:
     print("  沙箱里的变量（模型代码算出来的）：")
     for k, v in ns.items():
         print(f"      {k} = {v!r}")
-    print("  模型写的结论（注意：它一个数字都没写）：")
+    # 标签跟着数据走 —— 场景 7 的答案**就是**自己写了数字，
+    # 写死"它一个数字都没写"会和紧挨着的下一行直接打架。
+    # （这是要投屏的东西，标签和输出自相矛盾很难看。）
+    label = (
+        "模型写的结论（注意：它一个数字都没写）"
+        if "{{" in answer
+        else "模型写的结论（它自己写了数字 —— 违反规矩）"
+    )
+    print(f"  {label}：")
     for line in answer.splitlines():
         print(f"      {line}" if line.strip() else "")
     print("-" * 70)
