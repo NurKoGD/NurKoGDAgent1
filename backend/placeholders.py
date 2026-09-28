@@ -22,7 +22,12 @@ from dataclasses import dataclass, field
 from backend.audit import NUMBER_RE
 
 # 占位符：{{名字}} 或 {{名字:格式}}
-PLACEHOLDER = re.compile(r"\{\{([^}:]+)(?::([^}]+))?\}\}")
+#
+# ⚠️ 名字必须以**非空白字符**开头（`[^\s}:]`），否则 `{{ }}` 这种空名也会匹配 ——
+#    而它既不是合法语法，又会在求值时变成一句"（取值失败）"糊在正文里。
+#    不成对/空的花括号**原样保留**，不报错也不误报违规。
+#    （计划里给的 `[^}:]+` 会匹配空名，是计划缺陷；此处按行为要求收紧。）
+PLACEHOLDER = re.compile(r"\{\{\s*([^\s}:][^}:]*)\s*(?::([^}]+))?\}\}")
 
 # 合法的变量名（用于区分"变量名"和"表达式"）
 IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")

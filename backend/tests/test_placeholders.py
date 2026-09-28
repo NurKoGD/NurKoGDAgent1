@@ -48,3 +48,83 @@ def test_inline_code_untouched():
     r = fill("用 `nlargest({{n}})` 取前几名。", ns)
     assert "{{n}}" in r.text
     assert r.filled == 0
+
+
+# ══════════════════════════════════════════════════════════════
+# 下面两条是**顺序陷阱的护栏** —— 计划 Review Focus 第 1、2 条。
+# 它们保护的是 fill() 里"先清空占位符查裸数字、再代入"这个顺序。
+# Task 1 Step 12 会用「故意调换顺序看它们变红」验证护栏真的有效。
+# ══════════════════════════════════════════════════════════════
+
+def test_substituted_value_is_not_a_bare_number():
+    """★ 代进去的值含数字，不能被当成裸数字。
+
+    顺序写反（先代入再查）的话，bare_numbers 会是 ['10.11', '23,476.5']。
+    """
+    ns = {"ratio": 0.101058, "total": 23476.5}
+    r = fill("占比 {{ratio:.2%}}，总额 {{total:,.1f}}", ns)
+    assert r.filled == 2
+    assert r.bare_numbers == []
+
+
+def test_format_spec_digits_are_not_bare_numbers():
+    """★ 格式说明符里的数字不能算裸数字（代入前不清空就会误判）。"""
+    ns = {"x": 1}
+    r = fill("值 {{x:.2f}} 结束", ns)
+    assert r.bare_numbers == []
+
+
+def test_numbers_inside_code_block_ignored():
+    """★ 代码块里的数字不是数据值，不能算违规（否则假重试死循环）。"""
+    ns = {"n": 5}
+    r = fill("```python\ntop3 = df.nlargest(3, '金额')\nadj = total * 1.15\n```", ns)
+    assert r.bare_numbers == []
+
+
+def test_bare_numbers_detected():
+    r = fill("九月卖得最好，销售额 2374.5 元，占全年约 9.7%。", {})
+    assert r.bare_numbers == ["2374.5", "9.7"]
+
+
+def test_unknown_variable_recorded_and_notice_shown():
+    r = fill("占比 {{june_ratio:.2%}}", {"best": 1.0})
+    assert r.text == "占比 （取值失败）"
+    assert "{{june_ratio:.2%}}" in r.errors[0]
+    assert "NameError" in r.errors[0]
+    assert r.filled == 0
+
+
+def test_bad_format_spec_recorded():
+    """格式说明符不合法 —— 走和变量不存在同一条失败路径。"""
+    r = fill("值 {{x:zzz}}", {"x": 1})
+    assert r.text == "值 （取值失败）"
+    assert len(r.errors) == 1
+
+
+def test_non_numeric_value_substituted():
+    """★ 值不是数字也要能代，不该崩。"""
+    r = fill("结果 {{flag}} 和 {{name}}", {"flag": True, "name": "九月"})
+    assert r.text == "结果 True 和 九月"
+    assert r.filled == 2
+    assert r.bare_numbers == []
+
+
+def test_unmatched_braces_left_alone():
+    """★ 不成对的花括号不该崩、也不该误报。"""
+    for weird in ["用 { 表示开始", "空的 {{ }} 不算", "结尾有个 }}"]:
+        r = fill(weird, {"x": 1})
+        assert r.text == weird
+        assert r.filled == 0
+        assert r.errors == []
+
+
+def test_no_numbers_is_compliant():
+    r = fill("数据看起来很干净，没有异常。", {})
+    assert r.bare_numbers == []
+    assert r.compliant is True
+    assert r.filled == 0
+
+
+def test_not_compliant_when_bare_number_present():
+    r = fill("总额 100 元。", {})
+    assert r.compliant is False
