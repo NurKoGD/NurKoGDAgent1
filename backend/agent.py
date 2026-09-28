@@ -38,6 +38,7 @@ from backend.events import (
 )
 from backend.audit import audit_detailed
 from backend.llm import FakeLLM, LLM, Reply, to_assistant_message, to_tool_message
+from backend.placeholders import fill
 from backend.sandbox import MAX_OUTPUT_CHARS, Observation
 from backend.tools import TOOLS, TOOL_SCHEMAS, ToolContext
 
@@ -159,24 +160,37 @@ def _answer_event(
     *,
     truncated: bool = False,
 ) -> Event:
-    """构造结论事件 —— 顺便核验里面的数字。
+    """构造结论事件 —— 顺便做变量代入和数字核验。
 
     为什么单独抽出来？因为"给结论"现在有两个出口：
       ① 模型自己决定停          （正常路径，见主循环的空白①）
       ② 步数跑满后被逼着给一个   （见 run_analysis 末尾，truncated=True）
 
-    两个出口**都必须带核验**，抽出来才不会漏掉一个。
-    详见 backend/audit.py —— 这是本项目的核心主张。
+    两个出口**都必须带代入和核验**，抽出来才不会漏掉一个。
+    详见 backend/placeholders.py 与 backend/audit.py —— 这是本项目的核心主张。
     """
-    check = audit_detailed(answer, corpus)
+    # ① 变量代入：结论里的 {{变量}} → 沙箱里的真实值
+    filled = fill(answer, ctx.tool_ctx.sandbox.globals)
+
+    # ② 数字核验：**只查裸数字**（模型自己写的那些）。
+    #
+    #    为什么收窄？代入来的数字定义上就有出处（就是某个变量的值），
+    #    再拿去语料库找是多余的 —— 而且会误报：
+    #    模型算了 best = 2374.5 但没 print，语料库里就没有它，
+    #    老核验会把一个正确算出来的数字报成"未溯源"。
+    check = audit_detailed(" ".join(filled.bare_numbers), corpus)
+
     return _make_event(
         AnswerEvent,
         ctx,
-        text=answer,
+        text=filled.text,
         unverified=check.unverified,
         unverified_minor=check.unverified_minor,
         verified_count=check.verified_count,
         truncated=truncated,
+        substituted_count=filled.filled,
+        placeholder_errors=filled.errors,
+        bare_numbers=filled.bare_numbers,
     )
 
 

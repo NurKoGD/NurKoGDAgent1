@@ -411,3 +411,65 @@ def test_force_answer_prompt_reminds_placeholders():
     """步数跑满被逼作答时也要记得用占位符，否则那条结论全是裸数字。"""
     from backend.agent import FORCE_ANSWER_PROMPT
     assert "{{" in FORCE_ANSWER_PROMPT
+
+
+def test_answer_substitutes_placeholders(ctx):
+    """结论里的占位符要被代成沙箱变量的值。"""
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1", name="run_python",
+            args={"code": "sales = 2374.5\nratio = 0.101058"})]),
+        Reply(content="九月最好，销售额 {{sales:.1f}} 元，占全年 {{ratio:.2%}}。",
+              tool_calls=[]),
+    ])
+    events = list(run_analysis("哪个月最好", llm, ctx))
+    ans = events[-1]
+    assert ans.type == "answer"
+    assert ans.text == "九月最好，销售额 2374.5 元，占全年 10.11%。"
+    assert ans.substituted_count == 2
+    assert ans.bare_numbers == []
+
+
+def test_substituted_numbers_are_not_audited(ctx):
+    """★ 老核验只查裸数字 —— 代入来的数字即使没 print 过，也不该被误报。
+
+    这里 ratio 只赋值、没有 print，语料库里没有 10.11。
+    假如老核验还扫全文，它就会被误报成「未溯源」。
+    """
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1", name="run_python",
+            args={"code": "ratio = 0.101058"})]),
+        Reply(content="占全年 {{ratio:.2%}}。", tool_calls=[]),
+    ])
+    ans = list(run_analysis("占比", llm, ctx))[-1]
+    assert ans.unverified == []
+    assert ans.verified_count == 0        # 代入的不计入老核验的"已验证"
+
+
+def test_bare_number_still_audited(ctx):
+    """模型自己写的数字仍然走老核验。"""
+    llm = FakeLLM([Reply(content="总额约 99999 元。", tool_calls=[])])
+    ans = list(run_analysis("总额", llm, ctx))[-1]
+    assert ans.bare_numbers == ["99999"]
+    assert ans.unverified == ["99999"]
+
+
+def test_forced_answer_also_substituted(ctx):
+    """★ 步数跑满被逼作答那条路径也必须走代入。
+
+    两条路径都走 _answer_event() —— 这是当初把它抽出来的理由。
+    """
+    ctx.max_steps = 1
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1", name="run_python", args={"code": "x = 1"})]),
+        # 被 FORCE_ANSWER_PROMPT 逼出来的结论
+        Reply(content="结果是 {{x}}。", tool_calls=[]),
+    ])
+    events = list(run_analysis("随便问问", llm, ctx))
+    ans = events[-1]
+    assert ans.type == "answer"
+    assert ans.truncated is True
+    assert ans.text == "结果是 1。"
+    assert ans.substituted_count == 1
