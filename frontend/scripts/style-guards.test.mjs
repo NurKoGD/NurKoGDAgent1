@@ -1,0 +1,121 @@
+// 样式守卫 —— 盯的是 check-colors 抓不到的那几类问题。
+//
+// check-colors 只扫 .ts/.tsx 里的**颜色类名**。它抓不到：
+//   · index.css 里组件样式用的裸十六进制（深色下 skeleton 会亮成一块白）
+//   · 写死的 px 字号（字号设置对它们完全无效）
+//   · 配色之间的对比度不达标（深色下危险按钮的文字会糊）
+// 这三条都是终审从缝里挑出来的，各配一条守卫，免得以后再漏。
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const SRC = join(ROOT, 'src')
+const CSS = readFileSync(join(SRC, 'index.css'), 'utf8')
+
+const LIGHT_BLOCK = /:root,\s*\n:root\.light \{([\s\S]*?)\n\}/
+const DARK_BLOCK = /:root\.dark \{([\s\S]*?)\n\}/
+
+function walk(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) out.push(...walk(full))
+    else if (/\.(ts|tsx)$/.test(name)) out.push(full)
+  }
+  return out
+}
+
+/** 把 `--name: value;` 解析成 map。 */
+function parseVars(body) {
+  const out = {}
+  for (const m of body.matchAll(/(--[a-z-]+):\s*([^;]+);/g)) out[m[1]] = m[2].trim()
+  return out
+}
+
+/** WCAG 相对亮度。 */
+function luminance(hex) {
+  const [r, g, b] = hex
+    .replace('#', '')
+    .match(/../g)
+    .map((h) => parseInt(h, 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** WCAG 对比度。 */
+function contrast(fg, bg) {
+  const a = luminance(fg)
+  const b = luminance(bg)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+// ── I3：index.css 里的裸颜色 ─────────────────────────────
+
+test('index.css 除 token 取值块外，不该出现裸颜色', () => {
+  // 组件样式借住在 index.css 里（.skeleton / .thin-scroll 这些），
+  // 它们也必须走 token —— 否则深色模式下就是一块白。
+  // 只有两个 token 取值块里允许写十六进制，那是定义值的地方。
+  // 先剥掉注释 —— 注释里为了解释设计提到十六进制是合理的，不该算违规
+  const stripped = CSS
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(LIGHT_BLOCK, '')
+    .replace(DARK_BLOCK, '')
+  const hits = [...stripped.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)].map((m) => m[0])
+  const lines = stripped
+    .split('\n')
+    .map((l, i) => [i + 1, l])
+    .filter(([, l]) => /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l))
+    .map(([n, l]) => `  ${n}: ${l.trim()}`)
+  assert.deepEqual(hits, [], `这些裸颜色要改成 token：\n${lines.join('\n')}`)
+})
+
+// ── I4：写死的 px 字号 ───────────────────────────────────
+
+test('字号必须用 rem —— px 写死的不会跟随「字号」设置', () => {
+  // 字号设置只驱动 rem。text-[13px] 这类是完全不动的。
+  // 后果正落在本功能的卖点上：投影场景最需要放大的
+  // 思考链代码块和侧栏标题，恰恰是写死的那些。
+  const hits = []
+  for (const file of walk(SRC)) {
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        for (const m of line.matchAll(/text-\[\d+(?:\.\d+)?px\]/g)) {
+          hits.push(`${relative(ROOT, file).replaceAll('\\', '/')}:${i + 1}  ${m[0]}`)
+        }
+      })
+  }
+  assert.deepEqual(hits, [], `这些字号改成 rem（如 text-[0.8125rem]）或语义档（text-xs）：\n  ${hits.join('\n  ')}`)
+})
+
+// ── I5：实心块上的文字对比度 ─────────────────────────────
+
+test('实心块上的文字对比度要达到 WCAG AA（4.5:1）', () => {
+  // 深色模式的反色机制有个陷阱：--on-emphasis 会翻成深色（#0f172a），
+  // 而 --danger-emphasis 两套都是中等亮度红 → 深色下变成"深字压中红"，
+  // 只有 3.70:1，比浅色还差。所以危险实心块**不能复用**反色 token，
+  // 要有自己的 --on-danger-emphasis。
+  const light = parseVars(CSS.match(LIGHT_BLOCK)[1])
+  const dark = parseVars(CSS.match(DARK_BLOCK)[1])
+
+  const pairs = [
+    ['浅色 · 主按钮/用户气泡', light['--on-emphasis'], light['--emphasis']],
+    ['深色 · 主按钮/用户气泡', dark['--on-emphasis'], dark['--emphasis']],
+    ['浅色 · 删除按钮', light['--on-danger-emphasis'], light['--danger-emphasis']],
+    ['深色 · 删除按钮', dark['--on-danger-emphasis'], dark['--danger-emphasis']],
+    ['浅色 · 删除按钮 hover', light['--on-danger-emphasis'], light['--danger-emphasis-hover']],
+    ['深色 · 删除按钮 hover', dark['--on-danger-emphasis'], dark['--danger-emphasis-hover']],
+  ]
+
+  const bad = []
+  for (const [name, fg, bg] of pairs) {
+    assert.ok(fg && bg, `${name}: token 缺失（fg=${fg} bg=${bg}）`)
+    const r = contrast(fg, bg)
+    if (r < 4.5) bad.push(`${name}: ${r.toFixed(2)}:1（${fg} on ${bg}）`)
+  }
+  assert.deepEqual(bad, [], `对比度不达标：\n  ${bad.join('\n  ')}`)
+})

@@ -69,7 +69,7 @@ export default function DataPreview({ schema }: { schema: Schema }) {
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-[11px] text-fg-subtle">
+          <p className="mt-2 text-[0.6875rem] text-fg-subtle">
             带 <span className="text-warn">•</span> 的列有缺失值，鼠标悬停列名可看详情
           </p>
         </div>

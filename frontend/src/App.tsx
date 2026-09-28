@@ -276,7 +276,7 @@ export default function App() {
         {sidebarOpen && (
           <>
             <div
-              className="fixed inset-0 top-14 z-20 bg-scrim/20 lg:hidden"
+              className="fixed inset-0 top-14 z-20 bg-scrim lg:hidden"
               onClick={() => setSidebarOpen(false)}
               aria-hidden
             />

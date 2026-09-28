@@ -99,3 +99,23 @@ test('映射表条数正确，且没有自相矛盾的值', () => {
     assert.ok(!k.includes('/'), `${k} 不该带不透明度后缀`)
   }
 })
+
+// ── ⚠️ 不透明度陷阱（终审 I1/I2）─────────────────────────
+
+test('⚠️ 遮罩和发丝环的不透明度是语义的一部分，不能再乘一次', () => {
+  // bg-black/20 → bg-scrim/20 会被编译成
+  //   color-mix(in oklab, var(--scrim) 20%, transparent)
+  // 而 --scrim 自己已经带 alpha（浅 0.2 / 深 0.6）→ 实际 alpha 变成
+  // 4% / 12%，移动端抽屉的遮罩等于消失了（原来是实打实的 20% 黑）。
+  // ring-black/5 同理：5% 的 --line-subtle 两种主题下都是隐形。
+  //
+  // 这两个类的不透明度是**语义的一部分**，目标 token 自带 alpha，
+  // 所以要按"完整类名含不透明度"精确匹配，整段替换。
+  assert.equal(migrate('bg-black/20').out, 'bg-scrim')
+  assert.equal(migrate('ring-black/5').out, 'ring-line-subtle')
+})
+
+test('普通类的不透明度仍然照常保留（别把上一条修过头）', () => {
+  assert.equal(migrate('bg-red-50/70').out, 'bg-danger-soft/70')
+  assert.equal(migrate('bg-white/50').out, 'bg-surface/50')
+})

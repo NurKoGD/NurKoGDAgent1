@@ -74,7 +74,7 @@ export default function SessionList({
           <button
             onClick={onNew}
             disabled={creating}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-2 text-[13px] text-fg transition hover:border-line-hover hover:bg-surface-sunken disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-2 text-[0.8125rem] text-fg transition hover:border-line-hover hover:bg-surface-sunken disabled:opacity-50"
           >
             <Plus size={14} aria-hidden />
             {creating ? '创建中…' : '新建对话'}
@@ -118,7 +118,7 @@ export default function SessionList({
                       }}
                       onBlur={() => commitRename(s.id)}
                       aria-label="会话标题"
-                      className="min-w-0 flex-1 rounded-md border border-line-hover px-2 py-1 text-[13px]"
+                      className="min-w-0 flex-1 rounded-md border border-line-hover px-2 py-1 text-[0.8125rem]"
                     />
                     <button
                       onClick={() => commitRename(s.id)}
@@ -145,20 +145,20 @@ export default function SessionList({
               return (
                 <li key={s.id} className="px-2 py-1">
                   <div className="rounded-lg border border-danger-line bg-danger-soft px-2 py-1.5">
-                    <p className="mb-1.5 text-[12px] text-danger-strong">删除这个对话？不可恢复</p>
+                    <p className="mb-1.5 text-[0.75rem] text-danger-strong">删除这个对话？不可恢复</p>
                     <div className="flex gap-1">
                       <button
                         onClick={() => {
                           setConfirmId(null)
                           onDelete(s.id)
                         }}
-                        className="rounded-md bg-danger-emphasis px-2 py-1 text-[12px] text-on-emphasis transition hover:bg-danger-emphasis-hover"
+                        className="rounded-md bg-danger-emphasis px-2 py-1 text-[0.75rem] text-on-danger-emphasis transition hover:bg-danger-emphasis-hover"
                       >
                         删除
                       </button>
                       <button
                         onClick={() => setConfirmId(null)}
-                        className="rounded-md border border-danger-line bg-surface px-2 py-1 text-[12px] text-danger transition hover:bg-danger-soft-strong"
+                        className="rounded-md border border-danger-line bg-surface px-2 py-1 text-[0.75rem] text-danger transition hover:bg-danger-soft-strong"
                       >
                         取消
                       </button>
@@ -178,14 +178,14 @@ export default function SessionList({
                   }`}
                 >
                   <span
-                    className={`truncate text-[13px] leading-snug ${
+                    className={`truncate text-[0.8125rem] leading-snug ${
                       active ? 'font-medium text-fg-strong' : 'text-fg'
                     }`}
                     title={s.title}
                   >
                     {s.title}
                   </span>
-                  <span className="text-[11px] text-fg-subtle">{ago(s.created_at)}</span>
+                  <span className="text-[0.6875rem] text-fg-subtle">{ago(s.created_at)}</span>
                 </button>
 
                 {/* 按钮常驻、低调 —— 不做成"悬停才出现"：

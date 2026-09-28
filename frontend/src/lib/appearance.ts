@@ -57,9 +57,37 @@ export function clampFontSize(n: unknown): number {
   return Math.min(18, Math.max(14, Math.round(v)))
 }
 
-/** 读设置。**永远不抛异常** —— 读不到或读坏了就用默认值。 */
-export function readSettings(storage: Pick<Storage, 'getItem'>): Settings {
+/**
+ * 拿到 localStorage —— **访问这个属性本身就可能抛**。
+ *
+ * ⚠️ 这是真实存在的失败模式，不是假想：
+ *   · Chrome/Edge 的「阻止所有 Cookie / 站点数据」
+ *   · 没有 allow-same-origin 的 sandbox iframe（把 demo 嵌进幻灯片/笔记页）
+ * 这两种情况下 `window.localStorage` 这个**属性访问**就抛 SecurityError。
+ *
+ * 后果很具体：异常发生在"传参"那一步，readSettings 内部的 try 根本轮不到，
+ * 它会一路冒到 React 的初始化函数 → 整棵树卸载 → **白屏**。
+ *
+ * 所以全局访问必须自己包一层。拿不到就返回 null，调用方按"没设置过"处理。
+ *
+ * 参数可注入只是为了能测 —— 生产代码不传。
+ */
+export function safeStorage(
+  win: { localStorage?: Storage } = globalThis as { localStorage?: Storage },
+): Storage | null {
   try {
+    return win.localStorage ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 读设置。**永远不抛异常** —— 读不到或读坏了就用默认值。 */
+export function readSettings(
+  storage: Pick<Storage, 'getItem'> | null,
+): Settings {
+  try {
+    if (!storage) return DEFAULT_SETTINGS
     const theme = storage.getItem('theme')
     const width = storage.getItem('readingWidth')
     const size = storage.getItem('fontSize')
@@ -82,10 +110,11 @@ export function readSettings(storage: Pick<Storage, 'getItem'>): Settings {
 
 /** 写设置。同样**永不抛异常** —— 写不进去最多是"下次打开没记住"。 */
 export function writeSettings(
-  storage: Pick<Storage, 'setItem'>,
+  storage: Pick<Storage, 'setItem'> | null,
   s: Settings,
 ): void {
   try {
+    if (!storage) return
     storage.setItem('theme', s.theme)
     storage.setItem('fontSize', String(s.fontSize))
     storage.setItem('readingWidth', s.width)

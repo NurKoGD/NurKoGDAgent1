@@ -53,6 +53,9 @@
   --danger-strong: #991b1b;
   --danger-emphasis: #dc2626;
   --danger-emphasis-hover: #b91c1c;
+  /* ⚠️ 不能复用 --on-emphasis：它在深色里会被反色成 #0f172a，
+     深字压中红只有 3.70:1，低于 WCAG AA 的 4.5。危险实心块两套都用白字。 */
+  --on-danger-emphasis: #ffffff;
 
   /* warn */
   --warn-soft: #fffbeb;
@@ -71,6 +74,16 @@
 
   /* 遮罩 */
   --scrim: rgb(0 0 0 / 0.2);
+
+  /* 图表的"纸"。后端 matplotlib 出的 PNG 是不透明白底，
+     深色模式下直接贴上去就是一块刺眼的白。给它一块同色的边框底，
+     读起来就像"一张贴在深色界面上的图"，而不是渲染坏了。
+     两套主题都用白 —— 图本身是白的，换个深色框反而更怪。 */
+  --paper: #ffffff;
+
+  /* 骨架屏的扫光。两种主题下都是浅色扫光 —— 深色下也是一道亮痕划过，
+     只是弱得多。写死 rgba(255,255,255,.6) 的话深色下会刺眼。 */
+  --skeleton-shine: rgb(255 255 255 / 0.6);
 
   /* 事件类型色里 think / tool 是独有的；ok/danger/warn 复用上面的 UI 变量 */
   --event-think: #475569;
@@ -112,7 +125,10 @@
   --danger: #fca5a5;
   --danger-strong: #fecaca;
   --danger-emphasis: #dc2626;
-  --danger-emphasis-hover: #ef4444;
+  /* 悬停用**更深**的红而不是更亮：白字在 #ef4444 上只有 3.76:1，不达标。
+     而且浅色本来就是悬停变深（#dc2626 → #b91c1c）—— 两套主题现在行为一致了。 */
+  --danger-emphasis-hover: #b91c1c;
+  --on-danger-emphasis: #ffffff;
 
   --warn-soft: #2a2113;
   --warn-line: #78350f;
@@ -127,6 +143,7 @@
   --info: #93c5fd;
 
   --scrim: rgb(0 0 0 / 0.6);
+  --skeleton-shine: rgb(255 255 255 / 0.08);
 
   --event-think: #94a3b8;
   --event-tool: #93c5fd;
@@ -164,6 +181,7 @@
   --color-danger-strong: var(--danger-strong);
   --color-danger-emphasis: var(--danger-emphasis);
   --color-danger-emphasis-hover: var(--danger-emphasis-hover);
+  --color-on-danger-emphasis: var(--on-danger-emphasis);
 
   --color-warn-soft: var(--warn-soft);
   --color-warn-line: var(--warn-line);
@@ -177,7 +195,9 @@
   --color-info-soft: var(--info-soft);
   --color-info: var(--info);
 
+  --color-paper: var(--paper);
   --color-scrim: var(--scrim);
+  --color-skeleton-shine: var(--skeleton-shine);
 
   /* ── 事件类型色（思考链用）──
      think / tool 是事件独有的，单列。
@@ -289,7 +309,7 @@
 .skeleton {
   position: relative;
   overflow: hidden;
-  background: #e2e8f0;
+  background: var(--surface-muted);
 }
 
 .skeleton::after {
@@ -297,7 +317,7 @@
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+  background: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent);
   animation: shimmer 1.4s infinite;
 }
 

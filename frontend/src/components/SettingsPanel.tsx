@@ -84,7 +84,7 @@ export default function SettingsPanel() {
             tabIndex={-1}
             role="dialog"
             aria-label="外观设置"
-            className="absolute bottom-12 left-0 w-72 rounded-xl border border-line bg-surface p-4 shadow-xl outline-none"
+            className="thin-scroll absolute bottom-12 left-0 w-72 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-6rem)] overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-xl outline-none"
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-medium text-fg-strong">外观</h2>
@@ -134,7 +134,7 @@ export default function SettingsPanel() {
                   options={WIDTH_LABELS}
                   onChange={setWidth}
                 />
-                <p className="mt-1 text-[11px] text-fg-subtle">
+                <p className="mt-1 text-[0.6875rem] text-fg-subtle">
                   当前 {WIDTHS[settings.width]}
                 </p>
               </div>

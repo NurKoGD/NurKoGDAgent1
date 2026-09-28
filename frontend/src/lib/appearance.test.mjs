@@ -8,6 +8,7 @@ import {
   clampFontSize,
   readSettings,
   resolveTheme,
+  safeStorage,
   writeSettings,
 } from './appearance.ts'
 
@@ -78,4 +79,28 @@ test('能读回自己写进去的值', () => {
 test('五档字号、三档宽度', () => {
   assert.deepEqual(FONT_SIZES, [14, 15, 16, 17, 18])
   assert.deepEqual(Object.keys(WIDTHS).sort(), ['narrow', 'normal', 'wide'])
+})
+
+// ── ⭐ Review Focus #2 的真实失败路径（终审 C1 补）────────────
+
+test('⚠️ 访问 localStorage 全局就抛时，safeStorage 必须返回 null 而不是崩', () => {
+  // 前一组测试注入的是"方法会抛"的对象，走的还是 readSettings 内部的 try ——
+  // 那条路径**永远碰不到真实的失败模式**，是给人虚假安全感的测试。
+  //
+  // 真实世界里，**访问 window.localStorage 这个属性本身**就可能抛
+  // SecurityError：Chrome/Edge 的「阻止所有 Cookie / 站点数据」，
+  // 以及没有 allow-same-origin 的 sandbox iframe（比如把 demo 嵌进幻灯片）。
+  // 那时异常发生在"传参"这一步，readSettings 里的 try 根本轮不到 ——
+  // 它会一路冒到 React 的初始化函数，整棵树卸载 → 白屏。
+  const hostile = {
+    get localStorage() {
+      throw new Error('SecurityError: 访问 localStorage 被拒绝')
+    },
+  }
+  assert.equal(safeStorage(hostile), null)
+})
+
+test('拿不到 storage 时，读写都不能崩、要用默认值', () => {
+  assert.deepEqual(readSettings(null), DEFAULT_SETTINGS)
+  assert.doesNotThrow(() => writeSettings(null, DEFAULT_SETTINGS))
 })

@@ -39,7 +39,7 @@ function Collapsible({
   return (
     <div>
       <pre
-        className={`thin-scroll mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-2 font-mono text-[12.5px] leading-relaxed ${
+        className={`thin-scroll mt-1.5 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-2 font-mono text-[0.78125rem] leading-relaxed ${
           tone === 'error'
             ? 'border-danger-line bg-danger-soft/70 text-danger-strong'
             : 'border-line bg-surface-sunken text-fg'
@@ -76,7 +76,7 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
       {/* 节点圆点 */}
       <span
         className={`absolute left-0 top-0.5 grid size-[23px] place-items-center rounded-full ring-1 ring-inset ${
-          Failed ? 'bg-danger-soft text-danger ring-danger-line' : `${style.dot} ring-line-subtle/5`
+          Failed ? 'bg-danger-soft text-danger ring-danger-line' : `${style.dot} ring-line-subtle`
         }`}
         aria-hidden
       >
@@ -89,7 +89,7 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
             {Failed ? '执行失败' : style.label}
           </span>
           {ev.type === 'tool_call' && (
-            <code className="font-mono text-[12.5px] text-fg">{ev.tool}</code>
+            <code className="font-mono text-[0.78125rem] text-fg">{ev.tool}</code>
           )}
         </div>
 
@@ -122,7 +122,7 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
                 <img
                   src={chartUrl(ev.chart_id)}
                   alt="分析图表"
-                  className="max-w-sm rounded-lg border border-line bg-surface transition group-hover:border-line-hover group-hover:shadow-sm"
+                  className="max-w-sm rounded-lg border border-line bg-paper p-1.5 transition group-hover:border-line-hover group-hover:shadow-sm"
                 />
                 <span className="mt-1 block text-xs text-fg-muted group-hover:text-fg">
                   点击查看原图 ↗

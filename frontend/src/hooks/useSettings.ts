@@ -11,6 +11,7 @@ import {
   DEFAULT_SETTINGS,
   readSettings,
   resolveTheme,
+  safeStorage,
   writeSettings,
 } from '../lib/appearance'
 
@@ -20,8 +21,9 @@ function applyToDom(s: Settings, systemPrefersDark: boolean): void {
   const actual = resolveTheme(s.theme, systemPrefersDark)
 
   // ⚠️ 浅色也显式加类，不要"浅色就不加"。
-  // 不加的话，"系统是深色 + 用户手动选浅色"时，CSS 里任何
-  // prefers-color-scheme 相关的规则仍会生效，用户会看到深色。
+  // 理由：`:root, :root.light` 是同一组取值，两者同特异性，靠**源码顺序**决胜。
+  // 只加 dark 的话，将来任何人在 index.css 里补一条 `:root.light` 的例外规则，
+  // "系统深色 + 手动选浅色"就会静默失效。两个类都显式设，这个坑不存在。
   root.classList.toggle('dark', actual === 'dark')
   root.classList.toggle('light', actual === 'light')
 
@@ -30,8 +32,12 @@ function applyToDom(s: Settings, systemPrefersDark: boolean): void {
 }
 
 export function useSettings() {
+  // ⚠️ 不要直接写 readSettings(localStorage) ——
+  //    `localStorage` 这个**属性访问**本身就可能抛 SecurityError，
+  //    而那一刻还在 useState 的初始化函数里，异常会冒穿整棵 React 树 → 白屏。
+  //    safeStorage() 把访问包进 try，拿不到就返回 null（按"没设置过"处理）。
   const [settings, setSettings] = useState<Settings>(() =>
-    readSettings(localStorage),
+    readSettings(safeStorage()),
   )
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia('(prefers-color-scheme: dark)').matches,
@@ -53,7 +59,7 @@ export function useSettings() {
   const update = useCallback((patch: Partial<Settings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch }
-      writeSettings(localStorage, next)
+      writeSettings(safeStorage(), next)
       return next
     })
   }, [])

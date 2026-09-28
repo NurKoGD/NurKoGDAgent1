@@ -97,6 +97,20 @@ export const TOKEN_MAP = {
   'ring-black': 'ring-line-subtle',
 }
 
+// 少数几个类的不透明度是**语义的一部分**，不能和普通类一样处理。
+//
+// 「遮罩本来就该是半透明的」—— 所以目标 token 自带 alpha。
+// 如果按普通规则把 /20 也拼回去，就会变成
+//     color-mix(in oklab, var(--scrim) 20%, transparent)
+// 而 --scrim 自己已经是 rgb(0 0 0 / 0.2) → 实际 alpha = 0.2 × 20% = 4%，
+// 遮罩等于消失。ring-black/5 同理，5% 之后两种主题下都隐形。
+//
+// 所以这些按**完整类名（含不透明度）**精确匹配，整段替换、不再追加 /NN。
+export const EXACT_MAP = {
+  'bg-black/20': 'bg-scrim',
+  'ring-black/5': 'ring-line-subtle',
+}
+
 /**
  * 找出文本里所有硬编码的颜色类。
  * 返回 [{ cls, index }]，index 是该类在文本中的位置（用于报行号）。
@@ -119,6 +133,10 @@ export function migrate(text) {
   const out = text.replace(
     COLOR_CLASS_RE,
     (whole, prefix, cls, opacity) => {
+      // 先按"完整类名含不透明度"精确匹配 —— 见 EXACT_MAP 的说明
+      const exact = EXACT_MAP[cls + (opacity ?? '')]
+      if (exact) return prefix + exact
+
       const target = TOKEN_MAP[cls]
       if (!target) {
         unknown.push(cls)

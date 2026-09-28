@@ -38,7 +38,7 @@
 |---|---|
 | `frontend/src/index.css` | **改**：token 定义（浅/深两套取值）+ `@theme inline` 中转 |
 | `frontend/index.html` | **改**：防 FOUC 的内联同步脚本 |
-| `frontend/scripts/color-tokens.mjs` | **新增**：47 条映射表 + 解析正则 + `findHardcoded()` + `migrate()`。守卫和迁移共用 |
+| `frontend/scripts/color-tokens.mjs` | **新增**：46 条映射表（+2 条例外，见 `EXACT_MAP`）+ 解析正则 + `findHardcoded()` + `migrate()`。守卫和迁移共用 |
 | `frontend/scripts/color-tokens.test.mjs` | **新增**：上面的测试 |
 | `frontend/scripts/check-colors.mjs` | **新增**：守卫 CLI，扫 `src/` 报告残留硬编码 |
 | `frontend/scripts/migrate-colors.mjs` | **新增**：一次性迁移 CLI，跑完可删 |
@@ -135,7 +135,7 @@ git commit -m "chore(frontend): 加 node --test 测试基建（零依赖）"
 
 **Interfaces:**
 - Produces:
-  - `TOKEN_MAP: Record<string, string>` —— 47 条，键是完整类名（**不含**不透明度后缀），值是目标 token
+  - `TOKEN_MAP: Record<string, string>` —— **46 条**（源码 47 个类，但键不含不透明度后缀），值是目标 token
   - `findHardcoded(text: string): {cls: string, index: number}[]` —— 找出文本里所有硬编码颜色类
   - `migrate(text: string): {out: string, unknown: string[]}` —— 迁移；表里查不到的类原样保留并记进 `unknown`
 
@@ -297,7 +297,8 @@ export const COLOR_CLASS_RE = new RegExp(
   'g',
 )
 
-// 47 条。键是**完整类名、不含不透明度后缀**。
+// 46 条。键是**完整类名、不含不透明度后缀** —— 所以 bg-red-50 一条
+// 同时覆盖 bg-red-50 和 bg-red-50/70（后者由正则捕获 /70 后原样拼回）。
 // 多个原类映射到同一个 token 是故意的 —— 把"具体色阶"收敛成"语义角色"。
 export const TOKEN_MAP = {
   // 表面
@@ -402,7 +403,7 @@ Expected：`# pass 11` / `# fail 0`
 
 ```bash
 git add frontend/scripts/color-tokens.mjs frontend/scripts/color-tokens.test.mjs
-git commit -m "feat(frontend): 颜色类解析模块 —— 47 条映射 + 安全的正则解析"
+git commit -m "feat(frontend): 颜色类解析模块 —— 46 条映射 + 安全的正则解析"
 ```
 
 ---
@@ -927,7 +928,7 @@ rm frontend/scripts/migrate-colors.mjs
 git add -A frontend/
 git commit -m "refactor(frontend): 211 处硬编码颜色迁移到语义 token
 
-由 scripts/migrate-colors.mjs 按 spec §5 的 47 条映射表批量执行，
+由 scripts/migrate-colors.mjs 按 spec §5 的映射表批量执行，
 逐文件 build 验证。守卫 npm run check:colors 现在归零。"
 ```
 
@@ -1149,7 +1150,7 @@ export function writeSettings(
 ```bash
 cd frontend && npm test
 ```
-Expected：`# pass 22`（11 + 11）/ `# fail 0`
+Expected：`# pass 21`（11 个颜色映射 + 10 个外观逻辑）/ `# fail 0`
 
 - [ ] **Step 5: 写 React 薄包装**
 
@@ -1584,7 +1585,7 @@ npm run build; echo "BUILD=$?"
 npm run check:colors; echo "COLORS=$?"
 cd .. && PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe -m pytest backend/tests -q
 ```
-Expected：`TEST=0`（22 passed）、`BUILD=0`、`COLORS=0`、`93 passed`
+Expected：`TEST=0`（21 passed；终审修完后是 28）、`BUILD=0`、`COLORS=0`、`93 passed`
 
 - [ ] **Step 2: 完整走查清单（浅色 + 深色各一遍）**
 
