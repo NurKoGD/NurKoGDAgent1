@@ -1,0 +1,121 @@
+// 事件流 → 对话轮次。**纯函数，不依赖 React。**
+//
+// 为什么从 useAnalysis.ts 里抽出来？
+//   这段逻辑本来是埋在 Hook 里的，因为依赖 React 所以测不了。
+//   而字段映射（`unverified_minor` → `unverifiedMinor` 这类）
+//   是**最容易静默写错**的地方 —— 写错了类型检查不会报，
+//   界面上只是少显示一块，没人会立刻发现。
+//   抽成独立模块后 `node --test` 直接就能测。
+
+/** 后端产出的事件。字段和后端 backend/events.py 里的一一对应。 */
+export interface AgentEvent {
+  seq: number
+  type: 'question' | 'think' | 'tool_call' | 'observation' | 'answer' | 'error' | 'stopped'
+  ts?: string
+  text?: string
+  tool?: string
+  args?: Record<string, unknown>
+  ok?: boolean
+  result?: string
+  chart_id?: string | null
+  reason?: string
+  message?: string
+  // ── 数字核验（只出现在 answer 事件上）──
+  // 结论里的数字，哪些算过、哪些是模型自己推的。见 backend/audit.py
+  unverified?: string[]
+  unverified_minor?: string[]
+  verified_count?: number
+  // 结论是被步数上限截断的（只是部分结论）。
+  // ⚠️ 这个信号必须走 answer 事件，不能靠后面那个 stopped 事件 ——
+  //    服务端在第一个终态事件就结束 SSE 流，answer 在前，stopped 到不了这里。
+  truncated?: boolean
+  // ── 变量代入（只出现在 answer 事件上）──
+  // 结论里的数字是不是由代码变量代入的。见 backend/placeholders.py
+  substituted_count?: number
+  placeholder_errors?: string[]
+  bare_numbers?: string[]
+  revisions?: number
+}
+
+/** 一轮问答：问什么、Agent 怎么做的、答什么。 */
+export interface Turn {
+  question: string
+  answer?: string
+  steps: AgentEvent[]
+  /** 乐观添加、还没被事件流确认的那一轮 */
+  pending?: boolean
+  /** 没有出处的数字 —— 需要用户留意 */
+  unverified: string[]
+  /** 没有出处的小整数（通常只是计数，不影响结论） */
+  unverifiedMinor: string[]
+  /** 找到出处的数字有几个 */
+  verifiedCount: number
+  /** 结论被步数上限截断，只是部分结论 */
+  truncated: boolean
+  /** 由代码变量代入的数字有几个 —— 全部合格时显示绿条 */
+  substitutedCount: number
+  /** 代入失败的占位符 */
+  placeholderErrors: string[]
+  /** 模型自己直接写出来的阿拉伯数字 */
+  bareNumbers: string[]
+}
+
+/** 空的一轮（问题事件刚到时还没答案）。 */
+export function emptyTurn(question: string, pending = false): Turn {
+  return {
+    question,
+    steps: [],
+    unverified: [],
+    unverifiedMinor: [],
+    verifiedCount: 0,
+    truncated: false,
+    substitutedCount: 0,
+    placeholderErrors: [],
+    bareNumbers: [],
+    pending,
+  }
+}
+
+/** 这三种事件意味着"这一轮结束了"。 */
+export const TERMINAL = new Set(['answer', 'stopped', 'error'])
+
+/**
+ * 从事件流还原出对话轮次。
+ *
+ * **为什么这么做，而不是在前端单独维护一份 turns 数组？**
+ *   因为那样会有两个真相来源：本地数组和事件流。切回历史会话时，
+ *   本地数组是空的，你就只看到一堆没有问题的思考步骤
+ *   —— 用户问过什么全丢了。
+ *
+ * 现在事件流是自描述的（QuestionEvent 开头，AnswerEvent 结尾），
+ * 前端只要按 question 切分就能还原出完整历史。**实时和历史走同一条代码路径。**
+ */
+export function deriveTurns(events: AgentEvent[]): Turn[] {
+  const turns: Turn[] = []
+
+  for (const e of events) {
+    if (e.type === 'question') {
+      turns.push(emptyTurn(e.text ?? ''))
+      continue
+    }
+
+    // 兜底：老数据（加 QuestionEvent 之前存的）没有 question 事件
+    if (turns.length === 0) turns.push(emptyTurn(''))
+
+    const cur = turns[turns.length - 1]
+    if (e.type === 'answer') {
+      cur.answer = e.text
+      cur.unverified = e.unverified ?? []
+      cur.unverifiedMinor = e.unverified_minor ?? []
+      cur.verifiedCount = e.verified_count ?? 0
+      cur.truncated = e.truncated ?? false
+      cur.substitutedCount = e.substituted_count ?? 0
+      cur.placeholderErrors = e.placeholder_errors ?? []
+      cur.bareNumbers = e.bare_numbers ?? []
+    } else {
+      cur.steps.push(e)
+    }
+  }
+
+  return turns
+}

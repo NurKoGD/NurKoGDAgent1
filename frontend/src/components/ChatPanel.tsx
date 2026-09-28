@@ -1,11 +1,11 @@
 import {
   ArrowDown,
+  Calculator,
   Clock,
   Info,
   LoaderCircle,
   RotateCcw,
   Send,
-  ShieldCheck,
   Sparkles,
   SquareStop,
   TriangleAlert,
@@ -133,36 +133,58 @@ function TurnView({
               <Markdown>{turn.answer}</Markdown>
             </div>
 
-            {/* ── 数字核验结果 ★ 本项目的核心主张 ──
-                结论里的每个数字，是算出来的还是模型推的。 */}
-            {turn.unverified.length > 0 ? (
-              <div className="mt-3 flex items-start gap-2 border-t border-warn-line pt-2.5">
-                <TriangleAlert
-                  size={14}
-                  className="mt-0.5 shrink-0 text-warn"
-                  aria-hidden
-                />
-                <div className="min-w-0 text-xs">
-                  <p className="font-medium text-warn-strong">
-                    {turn.unverified.length} 个数字未经计算验证：
-                    <span className="font-mono">{turn.unverified.join('、')}</span>
-                  </p>
-                  <p className="mt-0.5 leading-relaxed text-warn-strong">
-                    这些数字没有出现在任何代码执行输出中，可能由模型推算得出，建议复核。
-                  </p>
-                  {turn.unverifiedMinor.length > 0 && (
-                    <p className="mt-1 text-warn-strong">
-                      另有 {turn.unverifiedMinor.length} 个小整数未溯源（
-                      <span className="font-mono">{turn.unverifiedMinor.join('、')}</span>
-                      ），通常只是计数，可忽略。
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : turn.verifiedCount > 0 ? (
+            {/* ── 变量代入 ★ 本项目的核心主张 ──
+                结论里的数字由代码变量代入，而不是模型自己写。
+                见 backend/placeholders.py */}
+
+            {/* 完全代入态 */}
+            {turn.placeholderErrors.length === 0 &&
+            turn.bareNumbers.length === 0 &&
+            turn.substitutedCount > 0 ? (
               <div className="mt-3 flex items-center gap-1.5 border-t border-ok-line pt-2 text-xs text-ok">
-                <ShieldCheck size={13} aria-hidden />
-                结论中 {turn.verifiedCount} 个数字均可追溯到代码执行输出
+                {/* ⚠️ 这里原本是 ShieldCheck（盾牌）—— 拿掉了。
+                    盾牌暗示"认证通过"，而这条只断言"数字由代码变量代入"。 */}
+                <Calculator size={13} aria-hidden />
+                结论正文中 {turn.substitutedCount} 个数字均由代码变量代入（模型未直接书写数字）
+              </div>
+            ) : turn.placeholderErrors.length > 0 || turn.bareNumbers.length > 0 ? (
+              /* 降级态：没完全走代入 */
+              <div className="mt-3 border-t border-warn-line pt-2.5 text-xs">
+                <div className="flex items-start gap-2">
+                  <TriangleAlert size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                  <div className="min-w-0 text-warn-strong">
+                    <p className="font-medium">这条结论未完全由代码代入</p>
+                    {turn.bareNumbers.length > 0 && (
+                      <p className="mt-0.5 leading-relaxed">
+                        · {turn.bareNumbers.length} 处数字由模型直接写出：
+                        <span className="font-mono">{turn.bareNumbers.join('、')}</span>
+                      </p>
+                    )}
+                    {turn.placeholderErrors.length > 0 && (
+                      <p className="mt-0.5 leading-relaxed">
+                        · {turn.placeholderErrors.length} 个变量取值失败（见正文标注）
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* 老核验：⚠️ 只在确有未溯源数字时才出现。
+                    否则会变成「⚠️ 未完全代入」+「✅ 都可溯源」自相矛盾，
+                    而那句 ✅ 正是本功能要拿掉的弱断言。 */}
+                {turn.unverified.length > 0 && (
+                  <div className="mt-2 flex items-start gap-2 border-t border-warn-line pt-2">
+                    <TriangleAlert size={14} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                    <div className="min-w-0 text-warn-strong">
+                      <p className="font-medium">
+                        {turn.unverified.length} 个数字未经计算验证：
+                        <span className="font-mono">{turn.unverified.join('、')}</span>
+                      </p>
+                      <p className="mt-0.5 leading-relaxed">
+                        这些数字没有出现在任何代码执行输出中，可能由模型推算得出，建议复核。
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : null}
           </div>

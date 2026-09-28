@@ -152,3 +152,28 @@ test('index.css 必须给 Markdown 的元素配好样式', () => {
   const missing = need.filter((sel) => !CSS.includes(sel))
   assert.deepEqual(missing, [], `缺这些规则：${missing.join(', ')}`)
 })
+
+// ── 变量代入三态的接线守卫 ────────────────────────────────
+//
+// ⚠️ 又一句实话：这测的是"接线还在不在"，**不是"显示对不对"**。
+//    ChatPanel 是 .tsx，node --test 跑不了 JSX，实际显示只能靠眼睛看。
+//    写它是为了防"有人重构时把降级态删了，用户再也看不到警告"
+//    这种没人会立刻发现的静默退化。
+
+test('ChatPanel 必须实现三种状态，且不能再用盾牌图标', () => {
+  // 先剥注释 —— JSX 注释里的 /* */ 也会被剥掉，
+  // 所以下面那句"这里原本是 ShieldCheck"的**说明文字**不会把自己绊倒。
+  const src = readFileSync(join(SRC, 'components/ChatPanel.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  assert.match(src, /substitutedCount > 0/, '完全代入态没了')
+  assert.match(
+    src,
+    /placeholderErrors\.length > 0 \|\| turn\.bareNumbers\.length > 0/,
+    '降级态没了',
+  )
+  assert.match(src, /turn\.unverified\.length > 0/, '老核验条没了')
+  // 盾牌图标暗示"认证通过"，是过度承诺 —— 必须不在
+  assert.ok(!/ShieldCheck/.test(src), 'ShieldCheck 盾牌图标不能再用（那是过度承诺）')
+})
