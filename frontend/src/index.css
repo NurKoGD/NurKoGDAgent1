@@ -2,28 +2,204 @@
 
 /* ══════════════════════════════════════════════════════════════
    设计令牌
-   为什么用 CSS 变量而不是到处写 Tailwind 类？
-     ① 改主题只改这一处
-     ② 组件里用语义名（--color-think）而不是颜色名（slate-600），
-        以后换配色不用满项目找
+   ══════════════════════════════════════════════════════════════
+
+   分两层：
+
+     第一层（:root / .dark）—— 真正存值的地方，浅深两套
+     第二层（@theme inline）—— 把值"中转"成 Tailwind 工具类
+
+   为什么不直接写 @theme { --color-surface: #fff }？
+     那样深色模式就得再定义一遍工具类，做不到"换个值就换肤"。
+
+   为什么是 @theme **inline**？
+     加了 inline，bg-surface 会直接编译成 background-color: var(--surface)，
+     不再多一层 :root 间接。少了那层，:root 与 .dark 的特异性之争就不存在了。
    ══════════════════════════════════════════════════════════════ */
 
-/* Tailwind 4 用 @theme 定义令牌 —— 这样会自动生成对应工具类：
-     --color-brand  →  text-brand / bg-brand / border-brand
-   写 :root { --color-x } 是不行的，v4 不认（那是 v3 的玩法）。 */
-@theme {
-  /* 事件类型各自的颜色 —— 思考链靠它区分层次 */
-  --color-think: #475569;
-  --color-tool: #1d4ed8;
-  --color-ok: #0f766e;
-  --color-danger: #b91c1c;
-  --color-warn: #b45309;
+:root,
+:root.light {
+  /* 表面 */
+  --surface: #ffffff;
+  --surface-sunken: #f8fafc;
+  --surface-raised: #f1f5f9;
+  --surface-muted: #e2e8f0;
+  --surface-muted-strong: #cbd5e1;
+
+  /* 强调块（反色）*/
+  --emphasis: #0f172a;
+  --emphasis-hover: #334155;
+  --on-emphasis: #ffffff;
+
+  /* 文字 */
+  --fg-strong: #0f172a;
+  --fg: #334155;
+  --fg-muted: #64748b;
+  --fg-subtle: #94a3b8;
+  --fg-faint: #cbd5e1;
+
+  /* 边框 */
+  --line-subtle: #f1f5f9;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --line-hover: #64748b;
+
+  /* danger */
+  --danger-soft: #fef2f2;
+  --danger-soft-strong: #fee2e2;
+  --danger-line: #fecaca;
+  --danger-line-strong: #fca5a5;
+  --danger: #b91c1c;
+  --danger-strong: #991b1b;
+  --danger-emphasis: #dc2626;
+  --danger-emphasis-hover: #b91c1c;
+
+  /* warn */
+  --warn-soft: #fffbeb;
+  --warn-line: #fde68a;
+  --warn: #b45309;
+  --warn-strong: #92400e;
+
+  /* ok */
+  --ok-soft: #f0fdfa;
+  --ok-line: #ccfbf1;
+  --ok: #0f766e;
+
+  /* info */
+  --info-soft: #eff6ff;
+  --info: #1d4ed8;
+
+  /* 遮罩 */
+  --scrim: rgb(0 0 0 / 0.2);
+
+  /* 事件类型色里 think / tool 是独有的；ok/danger/warn 复用上面的 UI 变量 */
+  --event-think: #475569;
+  --event-tool: #1d4ed8;
+
+  /* 外观设置 */
+  --app-font-size: 15px;
+  --reading-width: 48rem;
 }
 
-:root {
-  --color-bg: #f8fafc;
-  --color-border-strong: #cbd5e1;
+:root.dark {
+  --surface: #1e293b;
+  --surface-sunken: #0f172a;
+  --surface-raised: #334155;
+  --surface-muted: #334155;
+  --surface-muted-strong: #475569;
+
+  /* ⚠️ 反色：深色模式下强调块必须变**浅**，
+     否则深色底上再放深色块就糊在一起了。 */
+  --emphasis: #f1f5f9;
+  --emphasis-hover: #cbd5e1;
+  --on-emphasis: #0f172a;
+
+  --fg-strong: #f8fafc;
+  --fg: #e2e8f0;
+  --fg-muted: #94a3b8;
+  --fg-subtle: #64748b;
+  --fg-faint: #475569;
+
+  --line-subtle: #1e293b;
+  --line: #334155;
+  --line-strong: #475569;
+  --line-hover: #94a3b8;
+
+  --danger-soft: #2a1416;
+  --danger-soft-strong: #3b1a1d;
+  --danger-line: #7f1d1d;
+  --danger-line-strong: #991b1b;
+  --danger: #fca5a5;
+  --danger-strong: #fecaca;
+  --danger-emphasis: #dc2626;
+  --danger-emphasis-hover: #ef4444;
+
+  --warn-soft: #2a2113;
+  --warn-line: #78350f;
+  --warn: #fbbf24;
+  --warn-strong: #fcd34d;
+
+  --ok-soft: #0f2a26;
+  --ok-line: #115e59;
+  --ok: #5eead4;
+
+  --info-soft: #172554;
+  --info: #93c5fd;
+
+  --scrim: rgb(0 0 0 / 0.6);
+
+  --event-think: #94a3b8;
+  --event-tool: #93c5fd;
 }
+
+/* 第二层：把上面的值中转成 Tailwind 工具类。
+   --color-surface → bg-surface / text-surface / border-surface 全都有。 */
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-muted-strong: var(--surface-muted-strong);
+
+  --color-emphasis: var(--emphasis);
+  --color-emphasis-hover: var(--emphasis-hover);
+  --color-on-emphasis: var(--on-emphasis);
+
+  --color-fg-strong: var(--fg-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-fg-faint: var(--fg-faint);
+
+  --color-line-subtle: var(--line-subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-line-hover: var(--line-hover);
+
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-soft-strong: var(--danger-soft-strong);
+  --color-danger-line: var(--danger-line);
+  --color-danger-line-strong: var(--danger-line-strong);
+  --color-danger: var(--danger);
+  --color-danger-strong: var(--danger-strong);
+  --color-danger-emphasis: var(--danger-emphasis);
+  --color-danger-emphasis-hover: var(--danger-emphasis-hover);
+
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-line: var(--warn-line);
+  --color-warn: var(--warn);
+  --color-warn-strong: var(--warn-strong);
+
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-line: var(--ok-line);
+  --color-ok: var(--ok);
+
+  --color-info-soft: var(--info-soft);
+  --color-info: var(--info);
+
+  --color-scrim: var(--scrim);
+
+  /* ── 事件类型色（思考链用）──
+     think / tool 是事件独有的，单列。
+
+     ⚠️ ok / danger / warn **故意复用上面那套 UI 语义变量**，不另起一套。
+        原因：它们本来就是同一个概念 ——「错误是红的」，
+        思考链的错误行和错误提示框就该是同一个红。
+        另起一套的代价是两处颜色会慢慢漂移，而且 ThoughtTrail 里
+        写的 text-ok / text-danger / text-warn 会取到哪一套全靠运气。
+
+     ⚠️ 合并带来一个可见的副作用（**不是 bug，走查时别当成 bug**）：
+        `--warn` 取的是 #b45309（思考链"已停止"原来用的值），
+        所以 4 处琥珀色图标从 #d97706 变深了一档。
+        琥珀色的分级收敛了，视觉上更整齐。 */
+  --color-think: var(--event-think);
+  --color-tool: var(--event-tool);
+  --color-ok: var(--ok);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+}
+
+
 
 /* ── CRITICAL 修复 ①：Tailwind 4 的 preflight 移除了按钮的 cursor:pointer
      不加这一条，所有按钮鼠标悬停时是箭头而不是手，用户不知道能点。 ── */
@@ -44,13 +220,17 @@
        原代码用了 outline-none，键盘用户 Tab 时完全看不到焦点在哪。
        这里改成"只在键盘操作时显示焦点环"。 ── */
   :focus-visible {
-    outline: 2px solid var(--color-tool);
+    outline: 2px solid var(--event-tool);
     outline-offset: 2px;
     border-radius: 4px;
   }
 
   html {
     scroll-behavior: smooth;
+    /* 字号由设置驱动。Tailwind 的 text-sm 等是 rem，会跟着缩放。
+       注意：px-4 / gap-2 这些间距也是 rem，会一起变大 ——
+       这是有意的"整体等比缩放"，视觉才一致。 */
+    font-size: var(--app-font-size);
   }
 }
 
@@ -117,7 +297,7 @@
 
 .thin-scroll {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-border-strong) transparent;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 .thin-scroll::-webkit-scrollbar {
@@ -126,7 +306,7 @@
 }
 
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: var(--color-border-strong);
+  background: var(--line-strong);
   border-radius: 4px;
 }
 
