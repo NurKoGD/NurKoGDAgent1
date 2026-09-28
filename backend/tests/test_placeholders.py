@@ -128,3 +128,30 @@ def test_no_numbers_is_compliant():
 def test_not_compliant_when_bare_number_present():
     r = fill("总额 100 元。", {})
     assert r.compliant is False
+
+
+# ══════════════════════════════════════════════════════════════
+# eval 的注入陷阱 —— Task 7 实跑演示脚本时暴露的
+# ══════════════════════════════════════════════════════════════
+
+def test_fill_does_not_mutate_namespace():
+    """★ eval 会往 globals 里注入全套 __builtins__，绝不能让它污染调用方的字典。
+
+    不修的话：传进来一个裸 dict，跑完之后它**多出**一个含
+    open / __import__ / eval / exec 的 __builtins__ —— 而这些
+    本来是被沙箱白名单挡在外面的东西。
+
+    生产路径目前安全（sandbox.globals 自带过滤过的 __builtins__，
+    不会被覆盖），但那个契约是隐式的、没人写下来 —— 传个裸 dict
+    就等于把全套内置函数交出去。
+    """
+    ns = {"x": 1}
+    fill("值 {{x}}", ns)
+    assert ns == {"x": 1}, f"命名空间被污染了：{list(ns)}"
+
+
+def test_bare_namespace_has_no_builtins():
+    """裸 dict 不该能用内置函数 —— 连 len 都不该有。"""
+    r = fill("长度 {{len([1, 2])}}", {})
+    assert r.text == "长度 （取值失败）"
+    assert "NameError" in r.errors[0]

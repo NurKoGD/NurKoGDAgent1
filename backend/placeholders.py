@@ -115,10 +115,24 @@ def fill(answer: str, namespace: dict) -> FillResult:
     result.bare_numbers = NUMBER_RE.findall(PLACEHOLDER.sub("", text))
 
     # ── ② 再代入 ──────────────────────────────────────
+    #
+    # ⚠️ eval 的注入陷阱（实跑演示脚本时暴露的）：
+    #    namespace 里没有 __builtins__ 时，CPython 会**往那个字典里塞全套内置函数**
+    #    —— 含 open / __import__ / eval / exec，而这些本来是被沙箱白名单挡在外面的。
+    #    也就是说 fill() 会**污染调用方传进来的字典**。
+    #
+    #    生产路径暂时安全（sandbox.globals 自带过滤过的 __builtins__，不会被覆盖），
+    #    但那个契约是隐式的：传个裸 dict 就等于把全套内置函数交出去。
+    #
+    #    所以：复制一份再 eval，且缺 __builtins__ 时补**空**的 ——
+    #    绝不让 Python 替我们注入。
+    scope = dict(namespace)
+    scope.setdefault("__builtins__", {})
+
     def sub(m: re.Match) -> str:
         name, spec = m.group(1).strip(), m.group(2)
         try:
-            val = eval(name, namespace)  # noqa: S307 —— 命名空间就是沙箱那个
+            val = eval(name, scope)  # noqa: S307 —— 作用域是沙箱那个的副本
             rendered = format(val, spec) if spec else str(val)
         except Exception as exc:
             result.errors.append(f"{m.group(0)} → {type(exc).__name__}: {exc}")
