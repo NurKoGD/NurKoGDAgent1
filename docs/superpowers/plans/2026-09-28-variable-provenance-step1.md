@@ -1230,16 +1230,19 @@ def render_substitution(title: str, desc: str, ns: dict, answer: str) -> None:
     print("-" * 70)
 
     # ↓↓↓ 这一段是产品里真实显示的三种状态 ↓↓↓
-    if result.placeholder_errors or result.bare_numbers:
+    # ⚠️ 这里用的是 FillResult 的字段名（`.errors` / `.filled`），
+    #    不是 AnswerEvent 的（`.placeholder_errors` / `.substituted_count`）
+    #    —— 两者名字不同。照抄 AnswerEvent 的字段名会 AttributeError。
+    if result.errors or result.bare_numbers:
         print("  ⚠️  这条结论未完全由代码代入")
         if result.bare_numbers:
             print(f"       · {len(result.bare_numbers)} 处数字由模型直接写出："
                   f"{'、'.join(result.bare_numbers)}")
-        if result.placeholder_errors:
-            print(f"       · {len(result.placeholder_errors)} 个变量取值失败："
-                  f"{'；'.join(result.placeholder_errors)}")
-    elif result.substituted_count:
-        print(f"  ✅ 结论正文中 {result.substituted_count} 个数字"
+        if result.errors:
+            print(f"       · {len(result.errors)} 个变量取值失败："
+                  f"{'；'.join(result.errors)}")
+    elif result.filled:
+        print(f"  ✅ 结论正文中 {result.filled} 个数字"
               f"均由代码变量代入（模型未直接书写数字）")
 
     print()
