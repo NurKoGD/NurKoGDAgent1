@@ -48,6 +48,42 @@ class FillResult:
         return not self.bare_numbers and not self.errors
 
 
+# Markdown 代码块：围栏式 ```...``` 和行内 `...`
+# ⚠️ 围栏式必须先匹配 —— 否则行内规则会把 ``` 拆坏
+FENCED_CODE = re.compile(r"```[\s\S]*?```")
+INLINE_CODE = re.compile(r"`[^`\n]+`")
+
+
+def _split_code(text: str) -> tuple[str, dict[str, str]]:
+    """把代码块摘出来换成哨兵，返回 (剩下的文本, {哨兵: 原文})。
+
+    **为什么必须摘掉 —— 两个后果，第二个更要命：**
+      ① 误改：代码块里的 {{x}} 会被代入，显示出来的代码是错的
+      ② 误判：代码里的 3、1.15 会被裸数字检查判成违规 → 触发重试
+         → 模型改无可改（代码里就是要有 3）→ 假重试死循环烧钱
+
+    ⚠️ 哨兵用私用区字符、**不含数字** —— 含数字的话会被裸数字检查
+       当成"模型自己写的数字"。
+    """
+    blocks: dict[str, str] = {}
+
+    def stash(m: re.Match) -> str:
+        key = chr(0xE000 + len(blocks))    # 私用区，一定不含 \d
+        blocks[key] = m.group(0)
+        return key
+
+    text = FENCED_CODE.sub(stash, text)
+    text = INLINE_CODE.sub(stash, text)
+    return text, blocks
+
+
+def _restore_code(text: str, blocks: dict[str, str]) -> str:
+    """把哨兵换回原始代码块。"""
+    for key, raw in blocks.items():
+        text = text.replace(key, raw)
+    return text
+
+
 def fill(answer: str, namespace: dict) -> FillResult:
     """把结论里的占位符求值代入。
 
@@ -55,7 +91,25 @@ def fill(answer: str, namespace: dict) -> FillResult:
     里面已带过滤过的 __builtins__。**不新造命名空间**。
     """
     result = FillResult(text="")
+    text, blocks = _split_code(answer)
 
+    # ── ① 先查裸数字 ──────────────────────────────────
+    #
+    # ⚠️ 必须"把所有占位符清空之后再查"，且必须在代入之前。
+    #    顺序写反会静默误判，两个方向各有一个坑：
+    #
+    #    放在【代入之前、但不清空占位符】：
+    #        {{ratio:.2%}} 的格式说明符里有 2  → 被当成裸数字
+    #        {{total:,.0f}} 里有 0            → 同上
+    #
+    #    放在【代入之后】：
+    #        代进去的值 2374.5 本身含数字      → 被当成"模型自己写的"
+    #        → 正常结论被判违规
+    #
+    #    只有"清空后查"两种坑都绕开。
+    result.bare_numbers = NUMBER_RE.findall(PLACEHOLDER.sub("", text))
+
+    # ── ② 再代入 ──────────────────────────────────────
     def sub(m: re.Match) -> str:
         name, spec = m.group(1).strip(), m.group(2)
         try:
@@ -68,5 +122,8 @@ def fill(answer: str, namespace: dict) -> FillResult:
         (result.variables if IDENTIFIER.match(name) else result.expressions).append(name)
         return rendered
 
-    result.text = PLACEHOLDER.sub(sub, answer)
+    text = PLACEHOLDER.sub(sub, text)
+
+    # ── ③ 代码块原样拼回 ───────────────────────────────
+    result.text = _restore_code(text, blocks)
     return result

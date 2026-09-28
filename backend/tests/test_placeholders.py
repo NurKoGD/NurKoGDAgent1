@@ -27,3 +27,24 @@ def test_records_expression_separately():
     assert r.text == "最高 2374.5"
     assert r.expressions == ["monthly[0]"]
     assert r.variables == []
+
+
+def test_code_block_untouched():
+    """代码块里的 {{...}} 不能被代入 —— 显示出来的代码必须是原样。
+
+    ⚠️ 注意 ns 里**真的有** n —— 这不是"变量不存在所以碰巧没事"，
+       而是"变量存在也不能代进去"。
+    """
+    ns = {"n": 5}
+    answer = "看这段：\n\n```python\ntop = df.nlargest({{n}}, '金额')\n```\n\n就这些。"
+    r = fill(answer, ns)
+    assert "{{n}}" in r.text          # 原样保留
+    assert "nlargest({{n}}" in r.text
+    assert r.filled == 0
+
+
+def test_inline_code_untouched():
+    ns = {"n": 5}
+    r = fill("用 `nlargest({{n}})` 取前几名。", ns)
+    assert "{{n}}" in r.text
+    assert r.filled == 0
