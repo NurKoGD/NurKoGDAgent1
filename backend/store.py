@@ -224,6 +224,15 @@ class Store:
             ).fetchone()
         return self._profile_row(row)
 
+    def deactivate_llm_profiles(self) -> None:
+        """清除个人模型的 active 标记，回退到环境变量默认模型。"""
+        with self._lock:
+            self.conn.execute(
+                "UPDATE llm_profile SET is_active=0, updated_at=? WHERE source='user'",
+                (_now_iso(),),
+            )
+            self.conn.commit()
+
     def get_active_llm_profile(self) -> dict | None:
         with self._lock:
             row = self.conn.execute(

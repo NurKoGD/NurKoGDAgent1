@@ -105,6 +105,16 @@ def test_activate_llm_profile_leaves_only_one_active(store):
     assert store.get_llm_profile(first)["is_active"] == 0
 
 
+def test_deactivate_llm_profiles_restores_environment_fallback(store):
+    first = store.create_llm_profile(**_profile_args("第一个", "m1"))
+    store.activate_llm_profile(first)
+
+    store.deactivate_llm_profiles()
+
+    assert store.get_active_llm_profile() is None
+    assert store.get_llm_profile(first)["is_active"] == 0
+
+
 def test_delete_active_profile_returns_fallback_candidate(store):
     first = store.create_llm_profile(**_profile_args("第一个", "m1"))
     second = store.create_llm_profile(**_profile_args("第二个", "m2"))

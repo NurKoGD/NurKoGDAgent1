@@ -176,6 +176,30 @@ def test_create_and_activate_profile(client):
     assert client.get("/api/llm-profiles").json()["active_profile_id"] == profile_id
 
 
+def test_activate_environment_default_switches_back_from_user_profile(client):
+    created = client.post(
+        "/api/llm-profiles",
+        json={
+            "name": "测试模型",
+            "provider": "custom",
+            "base_url": "https://example.test/v1",
+            "model": "m",
+            "api_key": "secret-key",
+        },
+    )
+    profile_id = created.json()["id"]
+    client.post(f"/api/llm-profiles/{profile_id}/activate")
+
+    restored = client.post("/api/llm-profiles/env-default/activate")
+    listing = client.get("/api/llm-profiles").json()
+
+    assert restored.status_code == 200
+    assert restored.json()["id"] == "env-default"
+    assert restored.json()["is_active"] is True
+    assert listing["active_profile_id"] == "env-default"
+    assert next(item for item in listing["profiles"] if item["id"] == profile_id)["is_active"] is False
+
+
 def test_profile_test_returns_text_only_status_without_sdk_details(client, monkeypatch):
     profile = client.post(
         "/api/llm-profiles",

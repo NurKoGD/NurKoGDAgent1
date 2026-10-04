@@ -22,6 +22,7 @@ import {
   type LLMProfileInput,
 } from '../lib/api'
 import {
+  canActivateProfile,
   hasConfiguredSecret,
   isEditableProfile,
   providerPreset,
@@ -202,7 +203,7 @@ export default function ModelProfilesPanel() {
   }
 
   async function activate(profile: LLMProfile) {
-    if (!isEditableProfile(profile)) return
+    if (!canActivateProfile(profile, activeId)) return
     setWorkingId(profile.id)
     try {
       await activateLLMProfile(profile.id)
@@ -276,13 +277,15 @@ export default function ModelProfilesPanel() {
                   <button type="button" onClick={() => void test(profile)} disabled={busy || profile.id === 'env-default'} className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-info transition hover:bg-info-soft disabled:cursor-not-allowed disabled:opacity-50">
                     <RefreshCw size={12} aria-hidden />测试
                   </button>
-                  {isEditableProfile(profile) && (
+                  {isEditableProfile(profile) ? (
                     <>
                       <button type="button" onClick={() => beginEdit(profile)} disabled={busy} aria-label={`编辑${profile.name}`} className="grid size-7 place-items-center rounded-md text-fg-subtle transition hover:bg-surface-raised hover:text-fg disabled:opacity-50"><Pencil size={12} aria-hidden /></button>
                       {!isActive && <button type="button" onClick={() => void activate(profile)} disabled={busy} className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-info transition hover:bg-info-soft disabled:opacity-50"><Play size={12} aria-hidden />启用</button>}
                       <button type="button" onClick={() => void remove(profile)} disabled={busy} aria-label={`删除${profile.name}`} className="ml-auto grid size-7 place-items-center rounded-md text-danger transition hover:bg-danger-soft disabled:opacity-50"><Trash2 size={12} aria-hidden /></button>
                     </>
-                  )}
+                  ) : canActivateProfile(profile, activeId) ? (
+                    <button type="button" onClick={() => void activate(profile)} disabled={busy} className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-info transition hover:bg-info-soft disabled:opacity-50"><Play size={12} aria-hidden />启用</button>
+                  ) : null}
                 </div>
               </div>
             )

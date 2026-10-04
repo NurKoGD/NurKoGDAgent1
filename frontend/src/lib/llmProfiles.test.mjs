@@ -7,6 +7,7 @@ import {
   validateProfileForm,
   isEditableProfile,
   hasConfiguredSecret,
+  canActivateProfile,
 } from './llmProfiles.ts'
 
 test('预设只填充 base url 和 model', () => {
@@ -34,4 +35,10 @@ test('环境变量默认配置不可编辑或删除，密钥状态只显示布�
   assert.equal(isEditableProfile({ source: 'user', is_env_default: false }), true)
   assert.equal(hasConfiguredSecret({ has_api_key: true }), true)
   assert.equal(hasConfiguredSecret({ has_api_key: false }), false)
+})
+
+test('环境变量默认配置在已有个人配置时仍可切换', () => {
+  assert.equal(canActivateProfile({ source: 'env', is_env_default: true, id: 'env-default' }, 'custom-id'), true)
+  assert.equal(canActivateProfile({ source: 'env', is_env_default: true, id: 'env-default' }, 'env-default'), false)
+  assert.equal(canActivateProfile({ source: 'user', is_env_default: false, id: 'custom-id' }, 'env-default'), true)
 })

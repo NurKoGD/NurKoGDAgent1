@@ -274,6 +274,12 @@ async def update_llm_profile(profile_id: str, body: LLMProfilePatch):
 
 @app.post("/api/llm-profiles/{profile_id}/activate")
 async def activate_llm_profile(profile_id: str):
+    if profile_id == ENV_PROFILE_ID:
+        get_store().deactivate_llm_profiles()
+        profile = _environment_profile()
+        return profile.public_dict(
+            has_api_key=bool(os.environ.get("DEEPSEEK_API_KEY"))
+        )
     row = get_store().activate_llm_profile(profile_id)
     if row is None:
         raise HTTPException(404, "profile not found")

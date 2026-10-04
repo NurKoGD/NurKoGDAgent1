@@ -7,6 +7,7 @@ export interface LLMProviderPreset {
 }
 
 export interface LLMProfileLike {
+  id?: string
   source?: string
   is_env_default?: boolean
   has_api_key?: boolean
@@ -70,6 +71,10 @@ export function validateProfileForm(form: {
 
 export function isEditableProfile(profile: LLMProfileLike): boolean {
   return profile.source !== 'env' && profile.is_env_default !== true
+}
+
+export function canActivateProfile(profile: LLMProfileLike, activeId: string): boolean {
+  return profile.id !== activeId
 }
 
 export function hasConfiguredSecret(profile: LLMProfileLike): boolean {
