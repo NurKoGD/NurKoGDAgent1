@@ -39,6 +39,18 @@ if (-not (Test-Path $python)) {
         exit 1
     }
 } else {
+    # 虚拟环境可能是在新增依赖之前创建的；不能只检查目录存在。
+    # 用同一个解释器检查关键运行依赖，缺少时补装 requirements.txt。
+    & $python -c "import fastapi, openai, keyring" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[2/4] 检测到新增 Python 依赖，正在补装..." -ForegroundColor Green
+        & $python -m pip install -r (Join-Path $root "backend\requirements.txt")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[X] Python 依赖补装失败" -ForegroundColor Red
+            Read-Host "按回车退出"
+            exit 1
+        }
+    }
     Write-Host "[2/4] Python 环境已就绪" -ForegroundColor DarkGray
 }
 

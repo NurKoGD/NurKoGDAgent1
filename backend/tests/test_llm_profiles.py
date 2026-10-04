@@ -3,6 +3,8 @@ import pytest
 from backend.llm_profiles import (
     LLMProfile,
     MemorySecretStore,
+    KeyringSecretStore,
+    SecretStoreUnavailable,
     provider_preset,
 )
 from backend.llm import probe_profile
@@ -118,3 +120,14 @@ def test_probe_hides_provider_exception_details():
     assert result.status == "failed"
     assert result.message == "连接失败，请检查地址、模型名或 API Key"
     assert "secret-key" not in result.message
+
+
+def test_missing_keyring_is_reported_when_secret_store_is_used(monkeypatch):
+    monkeypatch.setattr("backend.llm_profiles.keyring", None)
+    monkeypatch.setattr(
+        "backend.llm_profiles.importlib.import_module",
+        lambda name: (_ for _ in ()).throw(ImportError(name)),
+    )
+
+    with pytest.raises(SecretStoreUnavailable, match="系统凭据存储不可用"):
+        KeyringSecretStore().get("llm-profile:test")

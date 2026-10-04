@@ -6,12 +6,46 @@
 import io
 
 import pandas as pd
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from backend import server
 from backend.llm import ProbeResult
 from backend.llm_profiles import MemorySecretStore
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_server_import_does_not_require_keyring_at_startup():
+    """旧版 .env 模式缺少 keyring 时，FastAPI 应用仍应能启动导入。"""
+    script = """
+import builtins
+
+real_import = builtins.__import__
+
+def block_keyring(name, *args, **kwargs):
+    if name == "keyring" or name.startswith("keyring."):
+        raise ModuleNotFoundError("No module named 'keyring'")
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = block_keyring
+import backend.server
+print("server import ok")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "server import ok"
 
 
 @pytest.fixture

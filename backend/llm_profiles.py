@@ -7,16 +7,30 @@ from __future__ import annotations
 
 import os
 import uuid
+import importlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Protocol
 from urllib.parse import urlsplit
 
-import keyring
+keyring = None
 
 
 KEYRING_SERVICE = "NurKoGDAgent1"
 ENV_PROFILE_ID = "env-default"
+
+
+def _keyring_module():
+    """按需加载 keyring；旧版 .env 模式启动时不应被可选依赖阻断。"""
+    global keyring
+    if keyring is None:
+        try:
+            keyring = importlib.import_module("keyring")
+        except ImportError as exc:
+            raise SecretStoreUnavailable(
+                "系统凭据存储不可用，请安装 backend/requirements.txt 中的 keyring"
+            ) from exc
+    return keyring
 
 
 class SecretStoreUnavailable(RuntimeError):
@@ -42,7 +56,7 @@ class KeyringSecretStore:
 
     def get(self, reference: str) -> str | None:
         try:
-            return keyring.get_password(KEYRING_SERVICE, reference)
+            return _keyring_module().get_password(KEYRING_SERVICE, reference)
         except Exception as exc:  # pragma: no cover - depends on host keyring
             raise SecretStoreUnavailable("系统凭据存储不可用") from exc
 
@@ -50,16 +64,22 @@ class KeyringSecretStore:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("api_key must be a non-empty string")
         try:
-            keyring.set_password(KEYRING_SERVICE, reference, value)
+            _keyring_module().set_password(KEYRING_SERVICE, reference, value)
         except Exception as exc:  # pragma: no cover - depends on host keyring
             raise SecretStoreUnavailable("系统凭据存储不可用，未保存密钥") from exc
 
     def delete(self, reference: str) -> None:
         try:
-            keyring.delete_password(KEYRING_SERVICE, reference)
-        except keyring.errors.PasswordDeleteError:
-            return
-        except Exception as exc:  # pragma: no cover - depends on host keyring
+            module = _keyring_module()
+            module.delete_password(KEYRING_SERVICE, reference)
+        except Exception as exc:
+            module = keyring
+            if module is not None and isinstance(
+                exc, getattr(module.errors, "PasswordDeleteError", ())
+            ):
+                return
+            if isinstance(exc, SecretStoreUnavailable):
+                raise
             raise SecretStoreUnavailable("系统凭据存储不可用") from exc
 
     def has(self, reference: str) -> bool:
