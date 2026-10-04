@@ -8,6 +8,7 @@ numpy>=2.0
 matplotlib>=3.9
 python-multipart>=0.0.20
 pydantic>=2.10
+keyring>=23.13
 
 # 开发依赖
 pytest>=8.3

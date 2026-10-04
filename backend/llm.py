@@ -16,6 +16,13 @@ import json
 import os
 from dataclasses import dataclass, field
 
+try:  # 允许 FakeLLM 和配置页面在未安装客户端依赖时正常启动/测试
+    from openai import OpenAI
+except ImportError:  # pragma: no cover - 真实调用时由运行依赖提供
+    OpenAI = None
+
+from backend.llm_profiles import LLMProfileSnapshot, SecretStore, secret_for_snapshot
+
 # ══════════════════════════════════════════════════════════════
 # 为什么自己定义这两个类，而不直接用 SDK 返回的对象？
 #   因为 SDK 返回的是一坨复杂对象（resp.choices[0].message.tool_calls[0]...）。
@@ -47,6 +54,28 @@ class Reply:
 
 
 # ══════════════════════════════════════════════════════════════
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    status: str
+    text_compatible: bool
+    tools_compatible: bool
+    message: str
+
+    @classmethod
+    def text_only(cls) -> "ProbeResult":
+        return cls("text_ok", True, False, "连接成功，但该模型不支持工具调用")
+
+    @classmethod
+    def tools_ok(cls) -> "ProbeResult":
+        return cls("tools_ok", True, True, "连接成功，支持工具调用")
+
+    @classmethod
+    def failed(cls, message: str = "连接失败，请检查地址、模型名或 API Key") -> "ProbeResult":
+        return cls("failed", False, False, message)
+
+
 # 测试替身。
 #
 # 为什么需要它？Agent 主循环要测试，但每跑一次就调一次真 API——又贵又慢、
@@ -92,10 +121,14 @@ class LLM:
         api_key: str | None = None,
         base_url: str | None = None,
     ) -> None:
-        from openai import OpenAI
-
+        client_type = OpenAI
+        if client_type is None:
+            try:
+                from openai import OpenAI as client_type
+            except ImportError as exc:  # pragma: no cover - deployment dependency
+                raise RuntimeError("未安装 openai 依赖，请先安装 backend/requirements.txt") from exc
         self.model = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
-        self.client = OpenAI(
+        self.client = client_type(
             api_key=api_key or os.environ["DEEPSEEK_API_KEY"],
             base_url=base_url or os.environ.get(
                 "DEEPSEEK_BASE_URL", "https://api.deepseek.com"
@@ -103,6 +136,14 @@ class LLM:
         )
         self.tokens_in = 0
         self.tokens_out = 0
+
+    @classmethod
+    def from_snapshot(cls, snapshot: LLMProfileSnapshot, secrets: SecretStore) -> "LLM":
+        return cls(
+            model=snapshot.model,
+            api_key=secret_for_snapshot(snapshot, secrets),
+            base_url=snapshot.base_url,
+        )
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> Reply:
         #      ← 语法：`tools: list[dict] | None = None` 读作
@@ -153,6 +194,33 @@ class LLM:
         ]
 
         return Reply(content=msg.content, tool_calls=calls)
+
+
+_PROBE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "probe",
+        "description": "兼容性测试函数，不需要真正执行。",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
+
+def probe_profile(client) -> ProbeResult:
+    """探测文本请求和 OpenAI 风格工具调用能力，不执行探针工具。"""
+    try:
+        text = client.chat([{"role": "user", "content": "请只回复：连接测试成功"}])
+        if not text.content and not text.tool_calls:
+            return ProbeResult.failed("服务返回了空响应")
+        tools = client.chat(
+            [{"role": "user", "content": "请调用 probe 工具完成连接测试"}],
+            tools=[_PROBE_TOOL],
+        )
+        if tools.tool_calls:
+            return ProbeResult.tools_ok()
+        return ProbeResult.text_only()
+    except Exception:
+        return ProbeResult.failed()
 
 
 # ══════════════════════════════════════════════════════════════
