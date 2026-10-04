@@ -262,9 +262,11 @@ async def update_llm_profile(profile_id: str, body: LLMProfilePatch):
     if body.clear_api_key:
         _secret_store.delete(current["credential_ref"])
     if body.api_key is not None:
+        if not body.api_key.strip():
+            raise HTTPException(400, "api_key must be a non-empty string")
         try:
             _secret_store.put(current["credential_ref"], body.api_key)
-        except SecretStoreUnavailable as exc:
+        except (SecretStoreUnavailable, ValueError) as exc:
             raise HTTPException(503, str(exc)) from exc
     assert updated is not None
     return _public_profile(updated)

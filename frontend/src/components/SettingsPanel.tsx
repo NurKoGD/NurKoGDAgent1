@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { FONT_SIZES, WIDTHS, type WidthSetting } from '../lib/appearance'
 import { useSettings } from '../hooks/useSettings'
+import ModelProfilesPanel from './ModelProfilesPanel'
 
 const THEME_LABELS = [
   { value: 'light', label: '浅色' },
@@ -138,6 +139,8 @@ export default function SettingsPanel() {
                   当前 {WIDTHS[settings.width]}
                 </p>
               </div>
+
+              <ModelProfilesPanel />
             </div>
 
             <button

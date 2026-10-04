@@ -21,6 +21,48 @@ export interface Session {
   created_at: string
 }
 
+export interface LLMProfile {
+  id: string
+  name: string
+  provider: string
+  base_url: string
+  model: string
+  has_api_key: boolean
+  source: 'user' | 'env'
+  is_env_default: boolean
+  is_active: boolean
+  last_test_status: 'unknown' | 'text_ok' | 'tools_ok' | 'failed' | null
+  last_test_message: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface LLMProfileInput {
+  name: string
+  provider: string
+  base_url: string
+  model: string
+  api_key: string
+}
+
+export interface LLMProfilePatch extends Partial<Omit<LLMProfileInput, 'api_key'>> {
+  api_key?: string
+  clear_api_key?: boolean
+}
+
+export interface LLMProfileList {
+  profiles: LLMProfile[]
+  active_profile_id: string
+}
+
+export interface ProbeResult {
+  ok: boolean
+  text_compatible: boolean
+  tools_compatible: boolean
+  status: 'unknown' | 'text_ok' | 'tools_ok' | 'failed'
+  message: string
+}
+
 async function check<T>(r: Response): Promise<T> {
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
   return r.json() as Promise<T>
@@ -73,6 +115,44 @@ export function deleteSession(sessionId: string) {
   )
 }
 
+export function listLLMProfiles() {
+  return fetch('/api/llm-profiles').then((r) => check<LLMProfileList>(r))
+}
+
+export function createLLMProfile(input: LLMProfileInput) {
+  return fetch('/api/llm-profiles', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(input),
+  }).then((r) => check<LLMProfile>(r))
+}
+
+export function updateLLMProfile(profileId: string, patch: LLMProfilePatch) {
+  return fetch(`/api/llm-profiles/${profileId}`, {
+    method: 'PATCH',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(patch),
+  }).then((r) => check<LLMProfile>(r))
+}
+
+export function activateLLMProfile(profileId: string) {
+  return fetch(`/api/llm-profiles/${profileId}/activate`, { method: 'POST' }).then((r) =>
+    check<LLMProfile>(r),
+  )
+}
+
+export function deleteLLMProfile(profileId: string) {
+  return fetch(`/api/llm-profiles/${profileId}`, { method: 'DELETE' }).then((r) =>
+    check<{ ok: boolean; deleted_id: string; active_profile_id: string }>(r),
+  )
+}
+
+export function testLLMProfile(profileId: string) {
+  return fetch(`/api/llm-profiles/${profileId}/test`, { method: 'POST' }).then((r) =>
+    check<ProbeResult>(r),
+  )
+}
+
 export function ask(sessionId: string, question: string) {
   return fetch(`/api/sessions/${sessionId}/ask`, {
     method: 'POST',
@@ -103,3 +183,33 @@ export const streamUrl = (sid: string, after = 0) =>
   `/api/sessions/${sid}/stream?after=${after}`
 
 export const chartUrl = (id: string) => `/api/charts/${id}`
+
+export interface ProvenanceData {
+  dataset_snapshots: Array<Record<string, unknown>>
+  executions: Array<Record<string, unknown>>
+  artifacts: Array<{
+    id: string
+    execution_id: string
+    kind: string
+    name: string
+    value_preview?: string | null
+    unit?: string | null
+    lineage_quality?: string | null
+    metric_id?: string | null
+    label?: string | null
+    dimensions?: Record<string, unknown>
+    formula?: string | null
+    source_columns?: string[]
+    [key: string]: unknown
+  }>
+  claims: Array<Record<string, unknown> & {
+    metric_ids?: string[]
+    semantic_status?: string
+    metric_claims?: Array<Record<string, unknown>>
+  }>
+  claim_evidence: Array<Record<string, unknown>>
+}
+
+export function getProvenance(sessionId: string) {
+  return fetch(`/api/sessions/${sessionId}/provenance`).then((r) => check<ProvenanceData>(r))
+}

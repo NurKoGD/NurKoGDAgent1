@@ -106,3 +106,15 @@ def test_probe_reports_tools_ok_for_openai_style_tool_call():
 
     assert result.status == "tools_ok"
     assert result.tools_compatible is True
+
+
+def test_probe_hides_provider_exception_details():
+    class BrokenClient:
+        def chat(self, messages, tools=None):
+            raise RuntimeError("Authorization: Bearer secret-key")
+
+    result = probe_profile(BrokenClient())
+
+    assert result.status == "failed"
+    assert result.message == "连接失败，请检查地址、模型名或 API Key"
+    assert "secret-key" not in result.message

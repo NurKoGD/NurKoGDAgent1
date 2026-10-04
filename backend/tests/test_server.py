@@ -164,6 +164,47 @@ def test_profile_test_returns_text_only_status_without_sdk_details(client, monke
     assert "secret-key" not in response.text
 
 
+def test_update_rejects_empty_api_key_without_replacing_existing_secret(client):
+    profile = client.post(
+        "/api/llm-profiles",
+        json={
+            "name": "测试模型",
+            "provider": "custom",
+            "base_url": "https://example.test/v1",
+            "model": "m",
+            "api_key": "secret-key",
+        },
+    ).json()
+
+    response = client.patch(
+        f"/api/llm-profiles/{profile['id']}",
+        json={"api_key": ""},
+    )
+
+    assert response.status_code == 400
+    assert server._secret_store.get(f"llm-profile:{profile['id']}") == "secret-key"
+
+
+def test_active_profile_snapshot_is_captured_from_current_profile(client):
+    profile = client.post(
+        "/api/llm-profiles",
+        json={
+            "name": "测试模型",
+            "provider": "custom",
+            "base_url": "https://example.test/v1",
+            "model": "m-one",
+            "api_key": "secret-key",
+        },
+    ).json()
+    client.post(f"/api/llm-profiles/{profile['id']}/activate")
+
+    snapshot = server._active_profile_snapshot()
+    client.patch(f"/api/llm-profiles/{profile['id']}", json={"model": "m-two"})
+
+    assert snapshot.profile_id == profile["id"]
+    assert snapshot.model == "m-one"
+
+
 def test_stop_unknown_session_returns_404(client):
     assert client.post("/api/sessions/nope/stop").status_code == 404
 
