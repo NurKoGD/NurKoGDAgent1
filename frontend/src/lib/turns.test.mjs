@@ -29,6 +29,22 @@ test('answer 事件上的代入字段映射到轮次', () => {
   assert.deepEqual(turns[0].placeholderErrors, ['{{x}} → NameError'])
 })
 
+test('answer 事件上的数字级证据映射到轮次', () => {
+  const turns = deriveTurns([{ seq: 1, type: 'question', text: '问题' }, {
+    seq: 2,
+    type: 'answer',
+    text: '总额 30 元，增长 8.3%。',
+    numeric_evidence: [
+      { text: '30', status: 'computed', artifact_ids: ['artifact_1'] },
+      { text: '8.3%', status: 'model_stated', artifact_ids: [] },
+    ],
+  }])
+  assert.deepEqual(turns[0].numericEvidence, [
+    { text: '30', status: 'computed', artifact_ids: ['artifact_1'] },
+    { text: '8.3%', status: 'model_stated', artifact_ids: [] },
+  ])
+})
+
 test('老数据没有这些字段时退化成空，不崩', () => {
   const turns = deriveTurns([
     { seq: 1, type: 'question', text: 'q' },
@@ -37,6 +53,15 @@ test('老数据没有这些字段时退化成空，不崩', () => {
   assert.equal(turns[0].substitutedCount, 0)
   assert.deepEqual(turns[0].bareNumbers, [])
   assert.deepEqual(turns[0].placeholderErrors, [])
+  assert.equal(turns[0].recoveryLimited, false)
+})
+
+test('连续工具错误提前收尾字段映射到轮次', () => {
+  const turns = deriveTurns([
+    { seq: 1, type: 'question', text: '哪个月最好' },
+    answerEvent({ recovery_limited: true }),
+  ])
+  assert.equal(turns[0].recoveryLimited, true)
 })
 
 // ── 显示状态判定 ──────────────────────────────────────────

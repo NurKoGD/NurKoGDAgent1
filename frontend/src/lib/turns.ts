@@ -21,7 +21,7 @@ export interface AgentEvent {
   reason?: string
   message?: string
   // ── 数字核验（只出现在 answer 事件上）──
-  // 结论里的数字，哪些算过、哪些是模型自己推的。见 backend/audit.py
+  // 历史兼容字段；新运行使用 claims/evidence_artifact_ids。
   unverified?: string[]
   unverified_minor?: string[]
   verified_count?: number
@@ -29,12 +29,16 @@ export interface AgentEvent {
   // ⚠️ 这个信号必须走 answer 事件，不能靠后面那个 stopped 事件 ——
   //    服务端在第一个终态事件就结束 SSE 流，answer 在前，stopped 到不了这里。
   truncated?: boolean
+  recovery_limited?: boolean
   // ── 变量代入（只出现在 answer 事件上）──
-  // 结论里的数字是不是由代码变量代入的。见 backend/placeholders.py
+  // 历史兼容字段；新运行不再在答案出口做变量代入。
   substituted_count?: number
   placeholder_errors?: string[]
   bare_numbers?: string[]
   revisions?: number
+  claims?: Array<Record<string, unknown>>
+  evidence_artifact_ids?: string[]
+  numeric_evidence?: Array<{ text: string; status: 'computed' | 'computed_exact' | 'computed_coarse' | 'semantic_mismatch' | 'model_stated' | 'unverified'; artifact_ids: string[]; metric_id?: string; metric_ids?: string[] }>
 }
 
 /** 一轮问答：问什么、Agent 怎么做的、答什么。 */
@@ -52,12 +56,16 @@ export interface Turn {
   verifiedCount: number
   /** 结论被步数上限截断，只是部分结论 */
   truncated: boolean
+  recoveryLimited: boolean
   /** 由代码变量代入的数字有几个 —— 全部合格时显示绿条 */
   substitutedCount: number
   /** 代入失败的占位符 */
   placeholderErrors: string[]
   /** 模型自己直接写出来的阿拉伯数字 */
   bareNumbers: string[]
+  claims: Array<Record<string, unknown>>
+  evidenceArtifactIds: string[]
+  numericEvidence: Array<{ text: string; status: 'computed' | 'computed_exact' | 'computed_coarse' | 'semantic_mismatch' | 'model_stated' | 'unverified'; artifact_ids: string[]; metric_id?: string; metric_ids?: string[] }>
 }
 
 /** 空的一轮（问题事件刚到时还没答案）。 */
@@ -69,9 +77,13 @@ export function emptyTurn(question: string, pending = false): Turn {
     unverifiedMinor: [],
     verifiedCount: 0,
     truncated: false,
+    recoveryLimited: false,
     substitutedCount: 0,
     placeholderErrors: [],
     bareNumbers: [],
+    claims: [],
+    evidenceArtifactIds: [],
+    numericEvidence: [],
     pending,
   }
 }
@@ -109,9 +121,13 @@ export function deriveTurns(events: AgentEvent[]): Turn[] {
       cur.unverifiedMinor = e.unverified_minor ?? []
       cur.verifiedCount = e.verified_count ?? 0
       cur.truncated = e.truncated ?? false
+      cur.recoveryLimited = e.recovery_limited ?? false
       cur.substitutedCount = e.substituted_count ?? 0
       cur.placeholderErrors = e.placeholder_errors ?? []
       cur.bareNumbers = e.bare_numbers ?? []
+      cur.claims = e.claims ?? []
+      cur.evidenceArtifactIds = e.evidence_artifact_ids ?? []
+      cur.numericEvidence = e.numeric_evidence ?? []
     } else {
       cur.steps.push(e)
     }

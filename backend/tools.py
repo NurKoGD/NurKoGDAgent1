@@ -17,6 +17,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from backend.sandbox import MAX_OUTPUT_CHARS, Observation, Sandbox
+from backend.provenance import ProvenanceRecorder
 
 # ══════════════════════════════════════════════════════════════
 # 工具执行时需要两样东西：数据本身，和一个能跑代码的沙箱。
@@ -29,6 +30,7 @@ from backend.sandbox import MAX_OUTPUT_CHARS, Observation, Sandbox
 class ToolContext:
     df: pd.DataFrame
     sandbox: Sandbox
+    provenance: ProvenanceRecorder | None = None
 
 
 # ══════════════════════════════════════════════════════════════
@@ -143,11 +145,15 @@ class RunPythonTool:
     description = (
         "在沙箱中执行 Python 代码并返回输出。用于对数据集做实际计算。"
         "数据集已预置为变量 data（也可写作 df），pandas 已导入为 pd，numpy 已导入为 np，"
-        "不需要自己 import。"
+        "不需要自己 import；禁止导入 tools、tool_utils、inspect 或 backend 内部模块。"
         "要看到结果，请使用 print()，或把表达式写在代码最后一行。"
         "变量在多次调用之间会保留，可以分步计算（例如先筛选，再对结果汇总）。"
         "需要画图时，先 import matplotlib.pyplot as plt，绘图完成后调用 save_chart() 保存，"
         "不要使用 plt.savefig。"
+        "如果某个结果需要在最终结论中作为可核验指标使用，请调用 publish_metric() 发布它，"
+        "并使用英文关键字参数：metric_id、label、value、unit、dimensions、formula、source_columns。"
+        "不要使用中文关键字参数；例如 publish_metric(metric_id='best_month', label='销售额最高月份', "
+        "value=..., unit='元', dimensions={'月份': ...}, formula='...', source_columns=[...])。"
     )
 
     args_schema = RunPythonArgs
@@ -166,9 +172,24 @@ class RunPythonTool:
                 result="参数错误：缺少必需的字符串参数 'code'。请重新调用并传入代码。",
             )
 
+        execution = ctx.provenance.start_execution(self.name, code) if ctx.provenance else None
         # 剩下的交给沙箱。沙箱内部会捕获异常并返回完整 traceback，
         # 所以这里不需要 try/except。
-        return ctx.sandbox.run(code)
+        observation = ctx.sandbox.run(code)
+        if execution is None:
+            return observation
+
+        artifacts = ctx.provenance.finish_execution(
+            execution,
+            ok=observation.ok,
+            result=observation.result,
+            namespace=ctx.sandbox.globals,
+            chart_id=observation.chart_id,
+            metric_publications=ctx.sandbox.consume_metric_publications(),
+        )
+        observation.execution_id = execution.id
+        observation.artifact_ids = [artifact.id for artifact in artifacts]
+        return observation
 
 
 # ══════════════════════════════════════════════════════════════

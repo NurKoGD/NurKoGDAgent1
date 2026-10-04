@@ -15,6 +15,7 @@ import { useAnalysis, type Turn } from '../hooks/useAnalysis'
 import { answerStatus } from '../lib/turns'
 import Markdown from './Markdown'
 import ThoughtTrail from './ThoughtTrail'
+import ProvenancePanel from './ProvenancePanel'
 
 const EXAMPLES = [
   '这份数据有多少行多少列？',
@@ -81,11 +82,13 @@ function TurnView({
   isLast,
   running,
   onRetry,
+  onEvidence,
 }: {
   turn: Turn
   isLast: boolean
   running: boolean
   onRetry: (q: string) => void
+  onEvidence: () => void
 }) {
   const errored = !running && turn.steps.some((s) => s.type === 'error')
   const errMsg = turn.steps.find((s) => s.type === 'error')?.message
@@ -125,6 +128,15 @@ function TurnView({
                 </p>
               </div>
             )}
+            {turn.recoveryLimited && (
+              <div className="mb-3 flex items-start gap-2 rounded-lg border border-warn-line bg-warn-soft px-2.5 py-2">
+                <Info size={13} className="mt-0.5 shrink-0 text-warn" aria-hidden />
+                <p className="text-xs leading-relaxed text-warn-strong">
+                  <span className="font-medium">分析提前收尾。</span>
+                  工具连续执行失败，系统停止重复尝试；请检查数据列名或重新提问。
+                </p>
+              </div>
+            )}
 
             {/* ⚠️ 这里原来用 whitespace-pre-wrap 当纯文本渲染，
                 但模型输出的是 Markdown（## 标题 / **粗体** / | 表格 |），
@@ -133,11 +145,58 @@ function TurnView({
             <div className="text-sm text-fg">
               <Markdown>{turn.answer}</Markdown>
             </div>
+            {turn.evidenceArtifactIds.length > 0 && (
+              <button onClick={onEvidence} className="mt-3 inline-flex items-center gap-1.5 border-t border-line pt-2 text-xs text-info hover:underline">
+                查看计算证据
+              </button>
+            )}
+            {turn.numericEvidence.length > 0 && (
+              <div className="mt-3 border-t border-line pt-2 text-xs">
+                <p className="text-fg-muted">数字来源</p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {turn.numericEvidence.map((item, index) => (
+                    <span
+                      key={`${item.text}-${index}`}
+                      className={
+                        item.status === 'computed' || item.status === 'computed_exact'
+                          ? 'rounded-md border border-ok-line bg-ok-soft px-1.5 py-0.5 text-ok'
+                          : item.status === 'computed_coarse'
+                            ? 'rounded-md border border-line bg-info-soft px-1.5 py-0.5 text-info'
+                            : 'rounded-md border border-warn-line bg-warn-soft px-1.5 py-0.5 text-warn-strong'
+                      }
+                      title={
+                        item.status === 'computed_exact'
+                          ? '数字与已发布指标的业务标签或维度一致'
+                          : item.status === 'computed_coarse'
+                            ? '数字与代码计算产物匹配，但缺少明确的业务语义对齐'
+                            : item.status === 'computed'
+                              ? '存在代码执行产物与该数字匹配'
+                              : item.status === 'semantic_mismatch'
+                                ? '数字有计算产物，但业务语义与结论中的描述不一致'
+                                : '没有找到对应的代码计算产物，需复核'
+                      }
+                    >
+                      {item.text} · {
+                        item.status === 'computed_exact'
+                          ? '计算且语义一致'
+                          : item.status === 'computed_coarse'
+                            ? '计算得到，语义待确认'
+                            : item.status === 'computed'
+                              ? '代码计算'
+                              : item.status === 'semantic_mismatch'
+                                ? '计算存在，但语义不一致'
+                                : '模型给出，需复核'
+                      }
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* ── 变量代入 ★ 本项目的核心主张 ──
                 结论里的数字由代码变量代入，而不是模型自己写。
                 状态判定在 lib/turns.ts 的 answerStatus()（纯函数，可测）。
-                见 backend/placeholders.py */}
+                旧字段仅用于历史事件兼容；新运行使用独立证据面板。 */}
 
             {answerStatus(turn) === 'substituted' ? (
               /* 完全代入态 */
@@ -230,6 +289,7 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
   const { turns, running, loadingHistory, send, stop, retry } = useAnalysis(sessionId)
   const [input, setInput] = useState('')
   const [startedAt, setStartedAt] = useState(0)
+  const [showEvidence, setShowEvidence] = useState(false)
 
   // 只追踪"用户是否贴着底部"。原来每来一条事件就强制滚到底，
   // 用户想往上翻的时候会被一直拽回来 —— 很烦。
@@ -296,12 +356,15 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
                 isLast={i === turns.length - 1}
                 running={running}
                 onRetry={retry}
+                onEvidence={() => setShowEvidence(true)}
               />
             ))}
 
           <div className="h-1" />
         </div>
       </div>
+
+      {showEvidence && <ProvenancePanel sessionId={sessionId} onClose={() => setShowEvidence(false)} />}
 
       {!atBottom && (
         <button

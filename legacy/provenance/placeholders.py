@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from backend.audit import NUMBER_RE
+from legacy.provenance.audit import NUMBER_RE
 
 # 占位符：{{名字}} 或 {{名字:格式}}
 #

@@ -2,7 +2,7 @@
 
 这里每个用例都对应一个**实际踩过的坑**，不是凭空构造的。
 """
-from backend.audit import audit
+from legacy.provenance.audit import audit
 
 
 def test_numbers_from_output_are_verified():

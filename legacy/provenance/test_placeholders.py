@@ -2,7 +2,7 @@
 
 契约见 docs/superpowers/specs/2026-09-28-variable-provenance-design.md §6
 """
-from backend.placeholders import FAILED_NOTICE, fill
+from legacy.provenance.placeholders import FAILED_NOTICE, fill
 
 
 def test_substitutes_variable():

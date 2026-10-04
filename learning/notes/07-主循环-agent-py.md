@@ -415,7 +415,7 @@ corpus.append(obs.result or "")           # 工具执行后追加**完整**结�
 
 **一个动不动就报警的核验器，比没有核验器更糟。**
 
-详见 `backend/audit.py` 和 `docs/答辩准备.md` §5。
+旧版数值核验已归档至 `legacy/provenance/audit.py`；当前实现详见 `backend/provenance.py` 和 `docs/答辩准备.md` §5。
 
 ---
 

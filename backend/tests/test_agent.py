@@ -92,6 +92,45 @@ def test_self_correction_after_error(ctx):
     assert events[-1].type == "answer"
 
 
+def test_repeated_tool_errors_force_answer_before_max_steps(ctx):
+    ctx.max_steps = 10
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1", name="run_python", args={"code": "import inspect"}
+        )]),
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c2", name="run_python", args={"code": "import tool_utils"}
+        )]),
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c3", name="run_python", args={"code": "import inspect"}
+        )]),
+        Reply(content="根据已有信息，暂时无法可靠判断。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("哪个月卖得最好", llm, ctx))
+
+    answers = [event for event in events if isinstance(event, AnswerEvent)]
+    assert len(answers) == 1
+    assert answers[0].recovery_limited is True
+    assert len([event for event in events if isinstance(event, ToolCallEvent)]) == 3
+
+
+def test_tool_error_recovery_guides_model_away_from_inspect(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1", name="run_python", args={"code": "import inspect"}
+        )]),
+        Reply(content="已得到结果。", tool_calls=[]),
+    ])
+
+    list(run_analysis("哪个月卖得最好", llm, ctx))
+
+    retry_messages = llm.calls[1]
+    recovery_text = "\n".join(message.get("content", "") for message in retry_messages)
+    assert "不要通过 inspect" in recovery_text
+    assert "metric_id" in recovery_text
+
+
 def test_max_steps_produces_stopped_event(ctx):
     llm = FakeLLM([
         Reply(content=None, tool_calls=[ToolCall(id=f"c{i}", name="inspect_data", args={})])
@@ -200,13 +239,14 @@ def test_forced_answer_prompt_tells_model_to_wrap_up(ctx):
     assert "结论" in last["content"]
 
 
-def test_forced_final_answer_is_still_audited(ctx):
-    """逼出来的结论**更要**核验 —— 它没有新的执行输出可引用，最容易编数字。"""
+def test_forced_final_answer_is_kept_as_written(ctx):
+    """内核出口只记录答案正文，不再从正文反查数字。"""
     llm = FakeLLM([*_exhaust_steps(5), Reply(content="合计约 99999 元。", tool_calls=[])])
     events = list(run_analysis("问题", llm, ctx))
 
     answer = [e for e in events if isinstance(e, AnswerEvent)][0]
-    assert "99999" in answer.unverified
+    assert answer.text == "合计约 99999 元。"
+    assert answer.unverified == []
 
 
 
@@ -364,11 +404,8 @@ def test_no_should_stop_means_never_stops(ctx):
     assert events[-1].reason == "max_steps"
 
 
-def test_answer_carries_number_verification(ctx):
-    """结论事件要带上"哪些数字没经过计算"的核验结果。
-
-    这是项目的核心主张 —— 见 backend/audit.py。
-    """
+def test_answer_keeps_structured_evidence_boundary(ctx):
+    """答案事件不再通过数字成员测试伪造证据链。"""
     llm = FakeLLM([
         Reply(content=None, tool_calls=[
             ToolCall(id="c1", name="run_python", args={"code": "data['金额'].sum()"})
@@ -379,13 +416,11 @@ def test_answer_carries_number_verification(ctx):
     events = list(run_analysis("总额", llm, ctx))
     answer = [e for e in events if isinstance(e, AnswerEvent)][-1]
 
-    # 11600 算过 → 不该被标
-    assert "11600" not in answer.unverified
-    # 18000 没算过 → 必须被标出来
-    assert "18000" in answer.unverified
+    assert answer.text == "总额是 11600 元，其中第二季度约 18000 元。"
+    assert answer.unverified == []
 
 
-def test_verified_answer_has_empty_unverified_list(ctx):
+def test_answer_has_no_legacy_audit_results(ctx):
     """数字都有出处时，未核验列表应该为空。"""
     llm = FakeLLM([
         Reply(content=None, tool_calls=[
@@ -398,23 +433,27 @@ def test_verified_answer_has_empty_unverified_list(ctx):
     assert answer.unverified == []
 
 
-def test_system_prompt_requires_placeholders():
-    """提示词必须带上占位符规矩 —— 否则模型会照旧直接写数字。"""
+def test_system_prompt_explains_structured_evidence():
+    """提示词要求模型实际计算，但不把答案格式绑定到旧占位符。"""
     df = pd.DataFrame({"月份": [1], "金额": [3200]})
     prompt = build_system_prompt(df)
-    assert "{{变量名}}" in prompt
-    assert "绝对不要自己写任何阿拉伯数字" in prompt
-    assert "变量必须是你真的创建过的" in prompt
+    assert "实际计算" in prompt
+    assert "具体数字" in prompt
+    assert "publish_metric" in prompt
+    assert "metric_id=\"...\"" in prompt
+    assert "不要使用中文关键字参数名" in prompt
+    assert "metric_claims" in prompt
+    assert "{{变量名}}" not in prompt
 
 
-def test_force_answer_prompt_reminds_placeholders():
-    """步数跑满被逼作答时也要记得用占位符，否则那条结论全是裸数字。"""
+def test_force_answer_prompt_does_not_require_placeholders():
+    """步数跑满提示不应再携带旧溯源层格式规则。"""
     from backend.agent import FORCE_ANSWER_PROMPT
-    assert "{{" in FORCE_ANSWER_PROMPT
+    assert "{{" not in FORCE_ANSWER_PROMPT
 
 
-def test_answer_substitutes_placeholders(ctx):
-    """结论里的占位符要被代成沙箱变量的值。"""
+def test_answer_does_not_substitute_placeholders_in_kernel_exit(ctx):
+    """占位符代入不再发生在内核出口。"""
     llm = FakeLLM([
         Reply(content=None, tool_calls=[ToolCall(
             id="c1", name="run_python",
@@ -425,9 +464,9 @@ def test_answer_substitutes_placeholders(ctx):
     events = list(run_analysis("哪个月最好", llm, ctx))
     ans = events[-1]
     assert ans.type == "answer"
-    assert ans.text == "九月最好，销售额 2374.5 元，占全年 10.11%。"
-    assert ans.substituted_count == 2
-    assert ans.bare_numbers == []
+    assert ans.text == "九月最好，销售额 {{sales:.1f}} 元，占全年 {{ratio:.2%}}。"
+    assert ans.substituted_count == 0
+    assert ans.evidence_artifact_ids == []
 
 
 def test_substituted_numbers_are_not_audited(ctx):
@@ -447,19 +486,15 @@ def test_substituted_numbers_are_not_audited(ctx):
     assert ans.verified_count == 0        # 代入的不计入老核验的"已验证"
 
 
-def test_bare_number_still_audited(ctx):
-    """模型自己写的数字仍然走老核验。"""
+def test_bare_number_is_not_audit_input_anymore(ctx):
     llm = FakeLLM([Reply(content="总额约 99999 元。", tool_calls=[])])
     ans = list(run_analysis("总额", llm, ctx))[-1]
-    assert ans.bare_numbers == ["99999"]
-    assert ans.unverified == ["99999"]
+    assert ans.bare_numbers == []
+    assert ans.unverified == []
 
 
-def test_forced_answer_also_substituted(ctx):
-    """★ 步数跑满被逼作答那条路径也必须走代入。
-
-    两条路径都走 _answer_event() —— 这是当初把它抽出来的理由。
-    """
+def test_forced_answer_also_keeps_plain_text(ctx):
+    """步数跑满的答案同样只保留正文。"""
     ctx.max_steps = 1
     llm = FakeLLM([
         Reply(content=None, tool_calls=[ToolCall(
@@ -471,5 +506,5 @@ def test_forced_answer_also_substituted(ctx):
     ans = events[-1]
     assert ans.type == "answer"
     assert ans.truncated is True
-    assert ans.text == "结果是 1。"
-    assert ans.substituted_count == 1
+    assert ans.text == "结果是 {{x}}。"
+    assert ans.substituted_count == 0

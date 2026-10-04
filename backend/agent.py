@@ -36,9 +36,15 @@ from backend.events import (
     ThinkEvent,
     ToolCallEvent,
 )
-from backend.audit import audit_detailed
 from backend.llm import FakeLLM, LLM, Reply, to_assistant_message, to_tool_message
-from backend.placeholders import fill
+from backend.provenance import (
+    ProvenanceRecorder,
+    annotate_answer_numbers,
+    parse_metric_claims,
+    validate_metric_claims,
+    _claim_semantic_status,
+    _merge_semantic_status,
+)
 from backend.sandbox import MAX_OUTPUT_CHARS, Observation
 from backend.tools import TOOLS, TOOL_SCHEMAS, ToolContext
 
@@ -78,11 +84,17 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析助手。用户提供了一�
 1. 不确定数据结构时，先调用 inspect_data 查看。
 2. 通过 run_python 执行 pandas/numpy 代码来实际计算。
    **必须实际计算后才能下结论，禁止凭印象猜测数字。**
+   data、df、pd、np 已预置；不要 import tools、tool_utils、inspect 或 backend 内部模块。
+   如果遇到禁止导入的错误，删除 import 并直接使用这些预置名称，不要再尝试检查模块或导入工具。
 3. 要看到结果，请使用 print()，或把表达式写在代码最后一行。
 4. 变量在多次 run_python 调用之间会保留，可以分步计算。
-5. 代码报错时，仔细阅读错误信息并修正后重试。
+5. 代码报错时，仔细阅读错误信息并修正代码后重试；不要用 inspect 或导入内部模块来查询接口。
 6. 得到足够信息后，直接用自然语言给出结论，不要再调用工具。结论中要包含具体数字。
 7. 需要画图时，使用 matplotlib 并调用 save_chart() 保存。
+8. 对最终结论中的关键数字，先用 publish_metric() 发布语义指标。必须使用以下英文参数名（不要使用中文关键字参数名）：
+   publish_metric(metric_id="...", label="...", value=..., unit="...", dimensions={{...}}, formula="...", source_columns=[...])
+   示例中的业务标签和维度值仍可用中文。
+9. 最终结论末尾必须附加机器可读的指标引用，格式为 HTML 注释：<!-- metric_claims: [{{"metric_id":"...","value":数值或文本,"unit":"...","dimensions":{{...}}}}] -->。注释不会展示给用户，但后端会严格校验引用。
 """
 
 # 步数跑满时追加的最后一条指令。
@@ -98,7 +110,18 @@ FORCE_ANSWER_PROMPT = (
     "步数已用完。请立即用你已经掌握的信息给出结论，"
     "不要再调用工具，也不要再补充新的分析。"
     "如果信息不足以完整回答，就说明你已经确认了什么、还有什么没查。"
-    "⚠️ 结论里所有数字仍必须写成 {{变量名}} 形式，不要直接写阿拉伯数字。"
+)
+
+RECOVERY_LIMIT_PROMPT = (
+    "工具连续执行失败，不能继续重复尝试。请立即基于已经成功获得的信息给出结论；"
+    "如果信息不足，请明确说明无法可靠判断，不要再调用工具。"
+)
+
+TOOL_ERROR_RECOVERY_PROMPT = (
+    "上一次 run_python 调用失败。请根据错误信息只修正代码本身后重试；"
+    "data、df、pd、np 已预置，禁止导入 inspect、tools、tool_utils 或 backend。"
+    "publish_metric 只使用英文参数名 metric_id、label、value、unit、dimensions、formula、source_columns；"
+    "不要通过 inspect 或其他导入来查询接口。"
 )
 
 
@@ -115,6 +138,8 @@ class RunContext:
     session_id: str
     tool_ctx: ToolContext
     max_steps: int = 10
+    run_id: str = "run"
+    provenance: ProvenanceRecorder | None = None
 
     # 当前发到几号了。默认 0，所以第一次 next_seq() 给出 1。
     #
@@ -156,42 +181,77 @@ def _make_event(cls, ctx: RunContext, **kwargs) -> Event:
 def _answer_event(
     ctx: RunContext,
     answer: str,
-    corpus: list[str],
     *,
     truncated: bool = False,
+    recovery_limited: bool = False,
 ) -> Event:
-    """构造结论事件 —— 顺便做变量代入和数字核验。
+    """构造结论事件。
 
-    为什么单独抽出来？因为"给结论"现在有两个出口：
+    为什么单独抽出来？因为"给结论"有两个出口：
       ① 模型自己决定停          （正常路径，见主循环的空白①）
       ② 步数跑满后被逼着给一个   （见 run_analysis 末尾，truncated=True）
 
-    两个出口**都必须带代入和核验**，抽出来才不会漏掉一个。
-    详见 backend/placeholders.py 与 backend/audit.py —— 这是本项目的核心主张。
+    这里刻意不做溯源、数字反查或 Markdown 改写。执行证据由工具层
+    记录为不可变 artifact，答案只携带结构化引用，避免内核出口反向猜来源。
     """
-    # ① 变量代入：结论里的 {{变量}} → 沙箱里的真实值
-    filled = fill(answer, ctx.tool_ctx.sandbox.globals)
-
-    # ② 数字核验：**只查裸数字**（模型自己写的那些）。
-    #
-    #    为什么收窄？代入来的数字定义上就有出处（就是某个变量的值），
-    #    再拿去语料库找是多余的 —— 而且会误报：
-    #    模型算了 best = 2374.5 但没 print，语料库里就没有它，
-    #    老核验会把一个正确算出来的数字报成"未溯源"。
-    check = audit_detailed(" ".join(filled.bare_numbers), corpus)
-
-    return _make_event(
+    visible_answer, explicit_claims, claim_parse_errors = parse_metric_claims(answer)
+    explicit_validation = validate_metric_claims(
+        explicit_claims,
+        ctx.provenance.artifacts if ctx.provenance else [],
+    )
+    numeric_evidence = annotate_answer_numbers(
+        visible_answer, ctx.provenance.artifacts if ctx.provenance else []
+    )
+    event = _make_event(
         AnswerEvent,
         ctx,
-        text=filled.text,
-        unverified=check.unverified,
-        unverified_minor=check.unverified_minor,
-        verified_count=check.verified_count,
+        text=visible_answer,
         truncated=truncated,
-        substituted_count=filled.filled,
-        placeholder_errors=filled.errors,
-        bare_numbers=filled.bare_numbers,
+        recovery_limited=recovery_limited,
+        evidence_artifact_ids=[a.id for a in (ctx.provenance.artifacts if ctx.provenance else [])],
+        numeric_evidence=numeric_evidence,
     )
+    if ctx.provenance is not None:
+        metric_ids = list(dict.fromkeys(
+            metric_id
+            for item in event.numeric_evidence
+            for metric_id in (
+                [item["metric_id"]] if item.get("metric_id")
+                else item.get("metric_ids", [])
+            )
+        ))
+        metric_ids.extend(
+            item["metric_id"] for item in explicit_validation
+            if item.get("metric_id") and item["metric_id"] not in metric_ids
+        )
+        semantic_status = _merge_semantic_status(
+            {item.get("status") for item in event.numeric_evidence}
+            | {item.get("status") for item in explicit_validation}
+            | ({"model_stated"} if claim_parse_errors else set())
+        )
+        claim = ctx.provenance.add_claim(
+            answer_event_id=f"{ctx.session_id}:{event.seq}",
+            text=visible_answer,
+            kind="explanation",
+            status="derived" if event.evidence_artifact_ids else "unverified",
+            numeric_evidence=event.numeric_evidence,
+            metric_ids=metric_ids,
+            semantic_status=semantic_status,
+            metric_claims=explicit_validation,
+        )
+        for artifact_id in event.evidence_artifact_ids:
+            ctx.provenance.add_claim_evidence(claim.id, artifact_id, "computed_from")
+        event.claims = [{
+            "id": claim.id,
+            "text": claim.text,
+            "kind": claim.kind,
+            "status": claim.status,
+            "metric_ids": list(claim.metric_ids),
+            "semantic_status": claim.semantic_status,
+            "metric_claims": list(claim.metric_claims),
+            "evidence": list(event.evidence_artifact_ids),
+        }]
+    return event
 
 
 # ══════════════════════════════════════════════════════════════
@@ -202,33 +262,6 @@ def _answer_event(
 # ══════════════════════════════════════════════════════════════
 
 
-PLACEHOLDER_RULES = """
-【写结论时的硬性格式要求 —— 必须遵守】
-
-1. 最终结论里绝对不要自己写任何阿拉伯数字。
-   所有数字都必须写成 {{变量名}} 的形式，由程序从你算出的变量里取值填入。
-
-   正确：九月卖得最好，销售额 {{sales_9m:.1f}} 元，占全年 {{ratio_9m:.2%}}。
-   错误：九月卖得最好，销售额 2374.5 元，占全年约 9.7%。   ← 严禁
-
-2. 所以写代码时，要先把准备引用的结果赋给有意义名字的变量。
-   算完月度汇总就写 monthly = ...，不要只 print 完就丢。
-
-3. 格式写法：{{变量名}} 或 {{变量名:格式}}，格式用 Python 语法：
-       .1f → 一位小数     .2f → 两位小数
-       .2% → 百分比两位    ,.0f → 千分位整数
-   例：{{total:,.0f}} → 23,477
-
-4. 占位符里可以写表达式，不只是变量名。
-   例：{{len(df)}} → 1000    {{monthly.iloc[0]:.1f}} → 2374.5
-
-5. 引用的变量必须是你真的创建过的。没创建过的变量会导致取值失败。
-
-6. 确实不是算出来的数字（如"第一""三个"这类序数、量词），用中文写，
-   不要写阿拉伯数字。
-"""
-
-
 def build_system_prompt(df: pd.DataFrame) -> str:
     lines = [f"行数：{len(df)}，列数：{len(df.columns)}", "", "列："]
     for col in df.columns:
@@ -236,7 +269,7 @@ def build_system_prompt(df: pd.DataFrame) -> str:
     lines += ["", "前 3 行样本：", df.head(3).to_string()]
     # 用拼接而不是塞进模板 —— 这段里有大量 {{ }}，
     # 塞进 str.format 模板会要求把每一个都转义成 {{{{ }}}}，极易写错。
-    return SYSTEM_PROMPT_TEMPLATE.format(schema="\n".join(lines)) + "\n" + PLACEHOLDER_RULES
+    return SYSTEM_PROMPT_TEMPLATE.format(schema="\n".join(lines))
 
 
 # ══════════════════════════════════════════════════════════════
@@ -264,16 +297,11 @@ def run_analysis(
 
     schema = build_system_prompt(ctx.tool_ctx.df)
 
-    # 数字核验的"语料库"：结论里的数字必须能在这些文本里找到出处。
-    #
-    # 为什么要放进 schema？—— 因为行数、列名是**我们自己告诉模型的**，
-    # 它说出来不算编造。不放进去的话，「共 1000 行」每次都会被误报。
-    corpus: list[str] = [schema]
-
     messages: list[dict] = [
         {"role": "system", "content": schema},
         {"role": "user", "content": question},
     ]
+    consecutive_tool_errors = 0
 
     for _ in range(ctx.max_steps):
         # 用户点了「停止」→ 立刻收手，别再烧 token
@@ -298,7 +326,7 @@ def run_analysis(
         #           test_tool_call_cycle_then_answer
         # ─────────────────────────────────────────────────────
         if not reply.tool_calls:
-            yield _answer_event(ctx, reply.content or "", corpus)
+            yield _answer_event(ctx, reply.content or "")
             return
         # ─────────────────────────────────────────────────────
         # 空白 ②：模型有话要说，先说给用户听
@@ -389,8 +417,6 @@ def run_analysis(
 
             # 进语料库的是**完整结果**，不是下面那份截断版。
             # 否则"数字真算过、只是被截断没显示"会被误判成编造。
-            corpus.append(obs.result or "")
-
             # ✅ 已完成：截断，防止超长输出撑爆模型上下文
             result_text = (obs.result or "(无输出)")[:MAX_OUTPUT_CHARS]
 
@@ -401,6 +427,8 @@ def run_analysis(
                 ok=obs.ok,
                 result=result_text,
                 chart_id=obs.chart_id,
+                execution_id=obs.execution_id,
+                artifact_ids=obs.artifact_ids,
             )
 
             # ─────────────────────────────────────────────────
@@ -427,6 +455,27 @@ def run_analysis(
             # ⚠️ 传的是 call.id 不是 call.name ——
             #   模型一次可能请求调 3 个工具，靠 id 才知道这条结果属于哪个请求。
             messages.append(to_tool_message(call.id, result_text))
+
+            if obs.ok:
+                consecutive_tool_errors = 0
+            else:
+                consecutive_tool_errors += 1
+                messages.append({"role": "user", "content": TOOL_ERROR_RECOVERY_PROMPT})
+                if consecutive_tool_errors >= 3:
+                    messages.append({"role": "user", "content": RECOVERY_LIMIT_PROMPT})
+                    try:
+                        recovery_answer = llm.chat(messages).content or ""
+                    except Exception:
+                        recovery_answer = ""
+                    if recovery_answer:
+                        yield _answer_event(
+                            ctx,
+                            recovery_answer,
+                            recovery_limited=True,
+                        )
+                    else:
+                        yield _make_event(StoppedEvent, ctx, reason="repeated_tool_errors")
+                    return
 
     # ─────────────────────────────────────────────────────────
     # 步数跑满。**不能就这么停** ——
@@ -461,7 +510,7 @@ def run_analysis(
         #    谁先到谁赢，另一个被悄悄丢掉 —— 命令行看得到、网页看不到，
         #    同一份事件流在不同消费者那里说法不一致。
         #    "被截断"这个信息已经由 AnswerEvent.truncated 承载了。
-        yield _answer_event(ctx, answer, corpus, truncated=True)
+        yield _answer_event(ctx, answer, truncated=True)
         return
 
     # 逼不到答案（模型返回空，或这次调用本身失败了）。

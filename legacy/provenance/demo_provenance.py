@@ -15,17 +15,17 @@
 **先问题、后解法** —— 这个叙事比单演任何一幕都强。
 
 跑法：
-    PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe -m evals.demo_provenance
+    PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/Scripts/python.exe -m legacy.provenance.demo_provenance
 
-⚠️ 用 -m 跑（文件里有 `from backend.audit import`）。
+⚠️ 用 -m 跑（文件依赖 legacy.provenance 下的旧模块）。
 
 **场景 1 和 2 用的是真实抓到的数据**，不是编的：
 见 docs/答辩准备.md §5。
 """
 from __future__ import annotations
 
-from backend.audit import audit_detailed
-from backend.placeholders import fill
+from legacy.provenance.audit import audit_detailed
+from legacy.provenance.placeholders import fill
 
 # ══════════════════════════════════════════════════════════════
 # 四个场景。每个都是 (标题, 一句话说明, 执行记录, 模型结论)

@@ -85,6 +85,55 @@ def test_allowed_import_works(sb):
     assert "4.0" in obs.result
 
 
+def test_publish_metric_accepts_common_model_aliases(sb):
+    obs = sb.run(
+        "publish_metric(name='sales_september', business_label='九月销售额', "
+        "value=100, unit='元', dimensions={'月份': '九月'})"
+    )
+
+    assert obs.ok, obs.result
+    publications = sb.consume_metric_publications()
+    assert publications[0]["metric_id"] == "sales_september"
+    assert publications[0]["label"] == "九月销售额"
+
+
+def test_publish_metric_accepts_chinese_model_keyword_aliases(sb):
+    obs = sb.run(
+        "publish_metric(指标名称='sales_september', 业务标签='九月销售额', "
+        "数值=100, 单位='元', 维度={'月份': '九月'}, "
+        "公式='sum(金额)', 来源列=['月份', '金额'])"
+    )
+
+    assert obs.ok, obs.result
+    publication = sb.consume_metric_publications()[0]
+    assert publication == {
+        "metric_id": "sales_september",
+        "label": "九月销售额",
+        "value": 100,
+        "unit": "元",
+        "dimensions": {"月份": "九月"},
+        "formula": "sum(金额)",
+        "source_columns": ["月份", "金额"],
+    }
+
+
+def test_publish_metric_rejects_unknown_keyword_aliases(sb):
+    obs = sb.run("publish_metric(业务名称='sales_september', 业务标签='九月销售额', value=100)")
+
+    assert obs.ok is False
+    assert "业务名称" in obs.result
+    assert "metric_id" in obs.result
+
+
+def test_blocked_import_explains_preloaded_analysis_names(sb):
+    obs = sb.run("import inspect")
+
+    assert obs.ok is False
+    assert "data" in obs.result
+    assert "pd" in obs.result
+    assert "不需要 import" in obs.result
+
+
 def test_save_chart_records_chart_id(sb):
     obs = sb.run(
         "import matplotlib.pyplot as plt\n"

@@ -20,7 +20,7 @@ import contextlib
 import io
 import traceback
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import matplotlib
@@ -75,6 +75,9 @@ class Observation:
     ok: bool
     result: str
     chart_id: str | None = None
+    # 结构化溯源引用；不再把溯源信息拼接到内核出口的答案文本里。
+    execution_id: str | None = None
+    artifact_ids: list[str] = field(default_factory=list)
 
 
 def _safe_import(name, *args, **kwargs):
@@ -88,7 +91,11 @@ def _safe_import(name, *args, **kwargs):
     """
     root = name.split(".")[0]      # "os.path" → "os"，只看最外层包名
     if root not in ALLOWED_IMPORTS:
-        raise ImportError(f"import '{name}' is not allowed in this sandbox")
+        raise ImportError(
+            f"import '{name}' is not allowed in this sandbox. "
+            "分析代码不要导入 tools、tool_utils、inspect 或 backend 内部模块；"
+            "data、df、pd、np 已预置，不需要 import。"
+        )
     return builtins.__import__(name, *args, **kwargs)   # 放行，走原版
 
 
@@ -128,6 +135,7 @@ class Sandbox:
 
         # ← 语法：str | None 表示"字符串 或 空值(None)"
         self._chart_id: str | None = None
+        self._metric_publications: list[dict] = []
 
         # 这个字典 = "模型写的代码所看到的世界"。
         # 里面有什么名字，代码里就能直接用；没有的，写了就是 NameError。
@@ -139,6 +147,7 @@ class Sandbox:
             "data": df,
             "df": df,          # 两个名字都提供，模型爱用哪个都行
             "save_chart": self.save_chart,            # ← 出图入口
+            "publish_metric": self.publish_metric,
         }
 
     # ── 出图：唯一被认可的文件写入路径 ──────────────────────
@@ -154,12 +163,89 @@ class Sandbox:
         self._chart_id = chart_id
         return chart_id
 
+    def publish_metric(
+        self,
+        metric_id: str | None = None,
+        label: str | None = None,
+        value=None,
+        unit: str | None = None,
+        dimensions: dict | None = None,
+        formula: str | None = None,
+        source_columns: list[str] | None = None,
+        *,
+        name: str | None = None,
+        business_label: str | None = None,
+        **aliases,
+    ) -> str:
+        """Publish a semantic result produced by the current code execution."""
+        alias_map = {
+            "指标名称": "metric_id",
+            "指标ID": "metric_id",
+            "业务标签": "label",
+            "数值": "value",
+            "单位": "unit",
+            "维度": "dimensions",
+            "公式": "formula",
+            "来源列": "source_columns",
+        }
+        values = {
+            "metric_id": metric_id if metric_id is not None else name,
+            "label": label if label is not None else business_label,
+            "value": value,
+            "unit": unit,
+            "dimensions": dimensions,
+            "formula": formula,
+            "source_columns": source_columns,
+        }
+        unknown = set(aliases) - set(alias_map)
+        if unknown:
+            names = ", ".join(sorted(unknown))
+            raise TypeError(
+                f"publish_metric() got unexpected keyword argument(s): {names}. "
+                "Use metric_id, label, value, unit, dimensions, formula, source_columns."
+            )
+        for alias, value_from_alias in aliases.items():
+            canonical = alias_map[alias]
+            if values[canonical] is None:
+                values[canonical] = value_from_alias
+
+        # 兼容模型偶发使用的英文别名；内部始终统一保存正式字段。
+        metric_id = values["metric_id"]
+        label = values["label"] or metric_id
+        value = values["value"]
+        unit = values["unit"]
+        dimensions = values["dimensions"]
+        formula = values["formula"]
+        source_columns = values["source_columns"]
+        if not isinstance(metric_id, str) or not metric_id.strip():
+            raise ValueError("metric_id must be a non-empty string")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("label must be a non-empty string")
+        self._metric_publications.append(
+            {
+                "metric_id": metric_id,
+                "label": label,
+                "value": value,
+                "unit": unit,
+                "dimensions": dimensions or {},
+                "formula": formula,
+                "source_columns": source_columns or [],
+            }
+        )
+        return metric_id
+
+    def consume_metric_publications(self) -> list[dict]:
+        publications = list(self._metric_publications)
+        self._metric_publications.clear()
+        return publications
+
     # ── 执行 ────────────────────────────────────────────────
     def run(self, code: str) -> Observation:
         """执行一次代码。**永不抛异常**——出错也返回 Observation(ok=False)。"""
         # 每次执行前清空，否则会把上一次的输出和图表混进来
         self._stdout = io.StringIO()
         self._chart_id = None
+        self._metric_publications.clear()
 
         try:
             # redirect_stdout 把 print 的输出"改道"到我们自己的缓冲区，

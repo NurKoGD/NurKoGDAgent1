@@ -1,7 +1,7 @@
 """验证「数字溯源校验」是否真能抓出模型编造的数字。
 
 这是给答辩准备的实证脚本。跑法：
-    .venv/Scripts/python.exe evals/verify_number_audit.py
+    .venv/Scripts/python.exe legacy/provenance/verify_number_audit.py
 
 它做的事：
   1. 跑一个真实的（精简版）Agent 循环，让模型自己写代码分析数据

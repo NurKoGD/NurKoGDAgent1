@@ -141,6 +141,8 @@ class ObservationEvent(Event):
     chart_id: str | None = None
     # 如果这次执行出了图，chart_id 指向后端存的那张图。
     # 注意是**存路径/ID**，不是把图片塞进事件里（那会让事件大得没法传）
+    execution_id: str | None = None
+    artifact_ids: list[str] = Field(default_factory=list)
 
 
 class AnswerEvent(Event):
@@ -148,11 +150,7 @@ class AnswerEvent(Event):
 
     产出它就意味着：Agent 认为任务完成了，循环结束。
 
-    ⚠️ 后面两个字段是本项目的**核心主张**（见 backend/audit.py）：
-       结论里的每个数字，都要能追溯到某次代码执行的输出。
-       追溯不到的，就是模型自己推出来的 —— 它可能对，但**你无从判断**。
-
-       实测抓到过两次模型编数字，而且错得很隐蔽（24,477 vs 真实的 23,476.5）。
+    结构化证据通过 execution/artifact/claim 字段表达；答案正文不再被数字反查。
     """
 
     type: Literal["answer"] = "answer"
@@ -182,7 +180,10 @@ class AnswerEvent(Event):
     #       （见 agent.py 的 FORCE_ANSWER_PROMPT）。
     truncated: bool = False
 
-    # ── 变量代入（见 backend/placeholders.py）──────────────
+    # 连续工具错误后提前收尾，避免同一个错误反复消耗全部步数。
+    recovery_limited: bool = False
+
+    # ── 历史兼容字段（旧版变量代入/数字核验）──────────────
     #
     # 为什么加字段、不加事件？
     #   因为约束是「一轮运行只产生一个终态事件」。
@@ -205,6 +206,11 @@ class AnswerEvent(Event):
     # 这份结论被要求重写了几次。第一步恒为 0 —— 字段先占位，
     # 免得第二步再改一次事件契约。
     revisions: int = 0
+
+    # 结构化结论证据。正文不再被解析成数字来源；消费者只使用这些引用。
+    claims: list[dict] = Field(default_factory=list)
+    evidence_artifact_ids: list[str] = Field(default_factory=list)
+    numeric_evidence: list[dict] = Field(default_factory=list)
 
 
 class ErrorEvent(Event):
