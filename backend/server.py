@@ -13,9 +13,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, UploadFile
@@ -34,7 +37,17 @@ MAX_STEPS = config.MAX_STEPS
 from backend.agent import RunContext, run_analysis  # noqa: E402
 from backend.data_service import extract_schema, load_dataframe, save_upload  # noqa: E402
 from backend.events import ErrorEvent  # noqa: E402
-from backend.llm import LLM  # noqa: E402
+from backend.llm import LLM, ProbeResult, probe_profile  # noqa: E402
+from backend.llm_profiles import (  # noqa: E402
+    ENV_PROFILE_ID,
+    KeyringSecretStore,
+    LLMProfile,
+    LLMProfileSnapshot,
+    SecretStore,
+    SecretStoreUnavailable,
+    secret_for_snapshot,
+)
+from backend.provenance import ProvenanceRecorder  # noqa: E402
 from backend.sandbox import Sandbox  # noqa: E402
 from backend.store import Store  # noqa: E402
 from backend.tools import ToolContext  # noqa: E402
@@ -44,6 +57,7 @@ config.load_dotenv()
 app = FastAPI(title="数据分析 Agent")
 
 _store: Store | None = None
+_secret_store: SecretStore = KeyringSecretStore()
 
 
 def get_store() -> Store:
@@ -107,6 +121,211 @@ class RenameIn(BaseModel):
     title: str
 
 
+class LLMProfileIn(BaseModel):
+    name: str
+    provider: str
+    base_url: str
+    model: str
+    api_key: str
+
+
+class LLMProfilePatch(BaseModel):
+    name: str | None = None
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+
+
+def _profile_from_row(row: dict) -> LLMProfile:
+    return LLMProfile(
+        id=row["id"],
+        name=row["name"],
+        provider=row["provider"],
+        base_url=row["base_url"],
+        model=row["model"],
+        credential_ref=row.get("credential_ref"),
+        source=row.get("source", "user"),
+        is_active=bool(row.get("is_active", 0)),
+        last_test_status=row.get("last_test_status"),
+        last_test_message=row.get("last_test_message"),
+        created_at=row.get("created_at") or "",
+        updated_at=row.get("updated_at") or "",
+    )
+
+
+def _public_profile(row: dict) -> dict:
+    profile = _profile_from_row(row)
+    has_key = False
+    if not profile.is_env_default and profile.credential_ref:
+        has_key = _secret_store.has(profile.credential_ref)
+    elif profile.is_env_default:
+        has_key = bool(os.environ.get("DEEPSEEK_API_KEY"))
+    return profile.public_dict(has_api_key=has_key)
+
+
+def _environment_profile() -> LLMProfile:
+    return LLMProfile.environment_default()
+
+
+def _active_profile_snapshot() -> LLMProfileSnapshot:
+    row = get_store().get_active_llm_profile()
+    return (_profile_from_row(row) if row else _environment_profile()).snapshot()
+
+
+def _snapshot_for_row(row: dict) -> LLMProfileSnapshot:
+    return _profile_from_row(row).snapshot()
+
+
+def _validate_profile_values(
+    *, name: str, provider: str, base_url: str, model: str
+) -> LLMProfile:
+    return LLMProfile.new(
+        name=name, provider=provider, base_url=base_url, model=model
+    )
+
+
+@app.get("/api/llm-profiles")
+async def list_llm_profiles():
+    store = get_store()
+    profiles = [_public_profile(row) for row in store.list_llm_profiles()]
+    env_profile = _environment_profile()
+    env_public = env_profile.public_dict(
+        has_api_key=bool(os.environ.get("DEEPSEEK_API_KEY"))
+    )
+    env_public["is_active"] = not any(item["is_active"] for item in profiles)
+    profiles.append(env_public)
+    active = store.get_active_llm_profile()
+    return {
+        "profiles": profiles,
+        "active_profile_id": active["id"] if active else ENV_PROFILE_ID,
+    }
+
+
+@app.post("/api/llm-profiles")
+async def create_llm_profile(body: LLMProfileIn):
+    try:
+        profile = _validate_profile_values(
+            name=body.name,
+            provider=body.provider,
+            base_url=body.base_url,
+            model=body.model,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    store = get_store()
+    try:
+        profile_id = store.create_llm_profile(
+            name=profile.name,
+            provider=profile.provider,
+            base_url=profile.base_url,
+            model=profile.model,
+        )
+        stored = store.get_llm_profile(profile_id)
+        assert stored is not None
+        _secret_store.put(stored["credential_ref"], body.api_key)
+    except SecretStoreUnavailable as exc:
+        if "profile_id" in locals():
+            store.delete_llm_profile(profile_id)
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        if "profile_id" in locals():
+            store.delete_llm_profile(profile_id)
+        raise HTTPException(400, str(exc)) from exc
+    return _public_profile(stored)
+
+
+@app.patch("/api/llm-profiles/{profile_id}")
+async def update_llm_profile(profile_id: str, body: LLMProfilePatch):
+    store = get_store()
+    current = store.get_llm_profile(profile_id)
+    if current is None or current.get("source") == "env":
+        raise HTTPException(404, "profile not found")
+    values = {
+        "name": body.name if body.name is not None else current["name"],
+        "provider": body.provider if body.provider is not None else current["provider"],
+        "base_url": body.base_url if body.base_url is not None else current["base_url"],
+        "model": body.model if body.model is not None else current["model"],
+    }
+    try:
+        _validate_profile_values(**values)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    changed_connection = any(
+        values[key] != current[key] for key in ("provider", "base_url", "model")
+    )
+    changes = values
+    if changed_connection:
+        changes.update(last_test_status=None, last_test_message=None)
+    updated = store.update_llm_profile(profile_id, **changes)
+    if body.clear_api_key:
+        _secret_store.delete(current["credential_ref"])
+    if body.api_key is not None:
+        try:
+            _secret_store.put(current["credential_ref"], body.api_key)
+        except SecretStoreUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+    assert updated is not None
+    return _public_profile(updated)
+
+
+@app.post("/api/llm-profiles/{profile_id}/activate")
+async def activate_llm_profile(profile_id: str):
+    row = get_store().activate_llm_profile(profile_id)
+    if row is None:
+        raise HTTPException(404, "profile not found")
+    return _public_profile(row)
+
+
+@app.delete("/api/llm-profiles/{profile_id}")
+async def delete_llm_profile(profile_id: str):
+    store = get_store()
+    row = store.get_llm_profile(profile_id)
+    if row is None or row.get("source") == "env":
+        raise HTTPException(404, "profile not found")
+    deleted = store.delete_llm_profile(profile_id)
+    _secret_store.delete(row["credential_ref"])
+    active = store.get_active_llm_profile()
+    return {
+        "ok": True,
+        "deleted_id": deleted["id"] if deleted else profile_id,
+        "active_profile_id": active["id"] if active else ENV_PROFILE_ID,
+    }
+
+
+@app.post("/api/llm-profiles/{profile_id}/test")
+async def test_llm_profile(profile_id: str):
+    row = get_store().get_llm_profile(profile_id)
+    if row is None or row.get("source") == "env":
+        if profile_id == ENV_PROFILE_ID:
+            profile = _environment_profile()
+        else:
+            raise HTTPException(404, "profile not found")
+    else:
+        profile = _profile_from_row(row)
+    try:
+        snapshot = profile.snapshot()
+        client = LLM.from_snapshot(snapshot, _secret_store)
+    except Exception as exc:
+        result = ProbeResult.failed(str(exc) if "API Key" in str(exc) else None)
+    else:
+        result = probe_profile(client)
+    if row is not None and row.get("source") != "env":
+        get_store().update_llm_profile(
+            profile_id,
+            last_test_status=result.status,
+            last_test_message=result.message,
+        )
+    return {
+        "ok": result.status != "failed",
+        "text_compatible": result.text_compatible,
+        "tools_compatible": result.tools_compatible,
+        "status": result.status,
+        "message": result.message,
+    }
+
+
 # ══════════════════════════════════════════════════════════════
 # 数据与会话
 # ══════════════════════════════════════════════════════════════
@@ -125,6 +344,11 @@ async def upload_dataset(file: UploadFile):
     name = Path(filename).stem
     dataset_id = get_store().create_dataset(
         name=name, filename=filename, schema=schema, storage_path=str(path)
+    )
+    get_store().create_dataset_snapshot(
+        dataset_id,
+        file_hash="sha256:" + hashlib.sha256(content).hexdigest(),
+        schema=schema,
     )
     return {"dataset_id": dataset_id, "name": name, "schema": schema}
 
@@ -231,7 +455,13 @@ async def ask(sid: str, body: AskIn, background: BackgroundTasks):
 
     # 新一轮开始，先把上一轮可能残留的停止旗标清掉
     clear_stop(sid)
-    background.add_task(_run_agent, sid, session["dataset_id"], body.question)
+    try:
+        profile_snapshot = _active_profile_snapshot()
+    except Exception as exc:
+        raise HTTPException(503, "当前模型配置不可用，请检查模型设置") from exc
+    background.add_task(
+        _run_agent, sid, session["dataset_id"], body.question, profile_snapshot
+    )
     return {"ok": True}
 
 
@@ -248,7 +478,12 @@ async def stop(sid: str):
     return {"ok": True}
 
 
-def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
+def _run_agent(
+    session_id: str,
+    dataset_id: str,
+    question: str,
+    profile_snapshot: LLMProfileSnapshot | None = None,
+) -> None:
     """在后台线程里跑 Agent，把每条事件写进数据库。
 
     ⚠️ 这个函数里的任何异常都必须被捕获 ——
@@ -260,20 +495,34 @@ def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
         return
 
     df = load_dataframe(ds["storage_path"])
+    run_id = uuid.uuid4().hex
+    provenance = ProvenanceRecorder(session_id=session_id, run_id=run_id)
     ctx = RunContext(
         session_id=session_id,
-        tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, CHART_DIR)),
+        tool_ctx=ToolContext(
+            df=df,
+            sandbox=Sandbox(df, CHART_DIR),
+            provenance=provenance,
+        ),
         max_steps=MAX_STEPS,
         # ⚠️ 接着上次的序号往下发，不能从 1 重来。
         #    同一个会话可以被问很多次，序号撞车会让前端收不到新事件。
         seq=store.max_seq(session_id),
         # 用户点「停止」时这个函数返回 True，循环下一轮就退出
         should_stop=lambda: stop_requested(session_id),
+        run_id=run_id,
     )
+    ctx.provenance = provenance
 
     try:
-        for event in run_analysis(question, LLM(), ctx):
+        llm = (
+            LLM.from_snapshot(profile_snapshot, _secret_store)
+            if profile_snapshot is not None
+            else LLM()
+        )
+        for event in run_analysis(question, llm, ctx):
             store.record_event(event)
+            store.save_provenance(ctx.provenance)
 
             # 出图了就把图表记录存下来，前端才能通过 /api/charts/{id} 取到
             chart_id = getattr(event, "chart_id", None)
@@ -308,6 +557,14 @@ def _run_agent(session_id: str, dataset_id: str, question: str) -> None:
 async def list_events(sid: str, after: int = 0):
     """一次性取历史事件（不走 SSE）。用于刷新页面后回填。"""
     return get_store().list_events(sid, after_seq=after)
+
+
+@app.get("/api/sessions/{sid}/provenance")
+async def list_provenance(sid: str):
+    """读取结构化证据图；与可回放的事件流保持独立。"""
+    if get_store().get_session(sid) is None:
+        raise HTTPException(404, "session not found")
+    return get_store().list_provenance(sid)
 
 
 @app.get("/api/sessions/{sid}/stream")

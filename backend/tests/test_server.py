@@ -10,6 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import server
+from backend.llm import ProbeResult
+from backend.llm_profiles import MemorySecretStore
 
 
 @pytest.fixture
@@ -18,6 +20,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(server, "CHART_DIR", str(tmp_path / "data" / "charts"))
     monkeypatch.setattr(server, "DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setattr(server, "_secret_store", MemorySecretStore())
     server.reset_state_for_tests()
     yield TestClient(server.app)
     server.reset_state_for_tests()
@@ -75,6 +78,20 @@ def test_events_endpoint_empty_initially(client):
     assert client.get(f"/api/sessions/{sid}/events").json() == []
 
 
+def test_provenance_endpoint_is_separate_from_event_log(client):
+    did = _upload(client)
+    sid = client.post("/api/sessions", json={"dataset_id": did, "title": "t"}).json()["session_id"]
+    response = client.get(f"/api/sessions/{sid}/provenance")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"dataset_snapshots", "executions", "artifacts", "claims", "claim_evidence"}
+    assert body["dataset_snapshots"][0]["file_hash"].startswith("sha256:")
+
+
+def test_provenance_endpoint_rejects_unknown_session(client):
+    assert client.get("/api/sessions/nope/provenance").status_code == 404
+
+
 def test_chart_404_for_unknown_id(client):
     assert client.get("/api/charts/nope").status_code == 404
 
@@ -92,6 +109,59 @@ def test_get_dataset_by_id(client):
 
 def test_get_missing_dataset_returns_404(client):
     assert client.get("/api/datasets/nope").status_code == 404
+
+
+def test_list_llm_profiles_hides_api_key(client):
+    response = client.get("/api/llm-profiles")
+
+    assert response.status_code == 200
+    assert '"api_key"' not in response.text
+    assert response.json()["active_profile_id"] == "env-default"
+
+
+def test_create_and_activate_profile(client):
+    created = client.post(
+        "/api/llm-profiles",
+        json={
+            "name": "测试模型",
+            "provider": "custom",
+            "base_url": "https://example.test/v1",
+            "model": "m",
+            "api_key": "secret-key",
+        },
+    )
+
+    assert created.status_code == 200, created.text
+    assert "secret-key" not in created.text
+    profile_id = created.json()["id"]
+
+    activated = client.post(f"/api/llm-profiles/{profile_id}/activate")
+
+    assert activated.status_code == 200
+    assert activated.json()["is_active"] is True
+    assert client.get("/api/llm-profiles").json()["active_profile_id"] == profile_id
+
+
+def test_profile_test_returns_text_only_status_without_sdk_details(client, monkeypatch):
+    profile = client.post(
+        "/api/llm-profiles",
+        json={
+            "name": "测试模型",
+            "provider": "custom",
+            "base_url": "https://example.test/v1",
+            "model": "m",
+            "api_key": "secret-key",
+        },
+    ).json()
+    monkeypatch.setattr(server.LLM, "from_snapshot", lambda *args, **kwargs: object())
+    monkeypatch.setattr(server, "probe_profile", lambda *args, **kwargs: ProbeResult.text_only())
+
+    response = client.post(f"/api/llm-profiles/{profile['id']}/test")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "text_ok"
+    assert "Authorization" not in response.text
+    assert "secret-key" not in response.text
 
 
 def test_stop_unknown_session_returns_404(client):

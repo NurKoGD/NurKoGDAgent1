@@ -70,3 +70,46 @@ def test_chart_roundtrip(store, sid):
 
 def test_get_missing_chart_returns_none(store):
     assert store.get_chart("nope") is None
+
+
+def _profile_args(name="测试模型", model="m"):
+    return {
+        "name": name,
+        "provider": "custom",
+        "base_url": "https://example.test/v1",
+        "model": model,
+    }
+
+
+def test_profile_crud_does_not_store_api_key(store):
+    profile_id = store.create_llm_profile(**_profile_args())
+
+    profile = store.get_llm_profile(profile_id)
+    columns = {
+        row["name"]
+        for row in store.conn.execute("PRAGMA table_info(llm_profile)").fetchall()
+    }
+
+    assert profile["name"] == "测试模型"
+    assert "api_key" not in profile
+    assert "api_key" not in columns
+
+
+def test_activate_llm_profile_leaves_only_one_active(store):
+    first = store.create_llm_profile(**_profile_args("第一个", "m1"))
+    second = store.create_llm_profile(**_profile_args("第二个", "m2"))
+
+    store.activate_llm_profile(second)
+
+    assert store.get_active_llm_profile()["id"] == second
+    assert store.get_llm_profile(first)["is_active"] == 0
+
+
+def test_delete_active_profile_returns_fallback_candidate(store):
+    first = store.create_llm_profile(**_profile_args("第一个", "m1"))
+    second = store.create_llm_profile(**_profile_args("第二个", "m2"))
+    store.activate_llm_profile(first)
+
+    store.delete_llm_profile(first)
+
+    assert store.get_active_llm_profile()["id"] == second

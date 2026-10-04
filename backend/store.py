@@ -17,6 +17,7 @@ import uuid
 from pathlib import Path
 
 from backend.events import Event
+from backend.llm_profiles import LLMProfile
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dataset (
@@ -42,11 +43,53 @@ CREATE TABLE IF NOT EXISTS chart (
     id TEXT PRIMARY KEY, session_id TEXT, file_path TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS dataset_snapshot (
+    id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL, file_hash TEXT,
+    schema_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS execution (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, run_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL, code TEXT NOT NULL, code_hash TEXT NOT NULL,
+    started_at TEXT, finished_at TEXT, status TEXT NOT NULL,
+    environment_json TEXT
+);
+CREATE TABLE IF NOT EXISTS artifact (
+    id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, kind TEXT NOT NULL,
+    name TEXT NOT NULL, value_preview TEXT, schema_json TEXT,
+    unit TEXT, source_rows_json TEXT, source_columns_json TEXT,
+    parent_artifacts_json TEXT, lineage_quality TEXT NOT NULL,
+    numeric_values_json TEXT,
+    metric_id TEXT, label TEXT, dimensions_json TEXT, formula TEXT
+);
+CREATE TABLE IF NOT EXISTS claim (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL, answer_event_id TEXT NOT NULL,
+    text TEXT NOT NULL, kind TEXT NOT NULL, value_json TEXT,
+    unit TEXT, status TEXT NOT NULL, numeric_evidence_json TEXT,
+    metric_ids_json TEXT, semantic_status TEXT, metric_claims_json TEXT
+);
+CREATE TABLE IF NOT EXISTS claim_evidence (
+    claim_id TEXT NOT NULL, artifact_id TEXT NOT NULL, relation TEXT NOT NULL,
+    PRIMARY KEY (claim_id, artifact_id, relation)
+);
+CREATE TABLE IF NOT EXISTS llm_profile (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL,
+    base_url TEXT NOT NULL, model TEXT NOT NULL, credential_ref TEXT,
+    source TEXT NOT NULL DEFAULT 'user', is_active INTEGER NOT NULL DEFAULT 0,
+    last_test_status TEXT, last_test_message TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
 def _uid() -> str:
     return uuid.uuid4().hex
+
+
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
 
 
 class Store:
@@ -59,11 +102,157 @@ class Store:
         self.conn.row_factory = sqlite3.Row      # ← 让查询结果能按列名取，比下标好读
         with self._lock:
             self.conn.executescript(SCHEMA)
+            columns = {
+                row["name"] for row in self.conn.execute("PRAGMA table_info(claim)").fetchall()
+            }
+            if "numeric_evidence_json" not in columns:
+                self.conn.execute(
+                    "ALTER TABLE claim ADD COLUMN numeric_evidence_json TEXT DEFAULT '[]'"
+                )
+            for column, definition in (
+                ("metric_ids_json", "TEXT DEFAULT '[]'"),
+                ("semantic_status", "TEXT DEFAULT 'unverified'"),
+                ("metric_claims_json", "TEXT DEFAULT '[]'"),
+            ):
+                if column not in columns:
+                    self.conn.execute(
+                        f"ALTER TABLE claim ADD COLUMN {column} {definition}"
+                    )
+            artifact_columns = {
+                row["name"] for row in self.conn.execute("PRAGMA table_info(artifact)").fetchall()
+            }
+            if "numeric_values_json" not in artifact_columns:
+                self.conn.execute(
+                    "ALTER TABLE artifact ADD COLUMN numeric_values_json TEXT DEFAULT '[]'"
+                )
+            for column, definition in (
+                ("metric_id", "TEXT"),
+                ("label", "TEXT"),
+                ("dimensions_json", "TEXT DEFAULT '{}'"),
+                ("formula", "TEXT"),
+            ):
+                if column not in artifact_columns:
+                    self.conn.execute(
+                        f"ALTER TABLE artifact ADD COLUMN {column} {definition}"
+                    )
             self.conn.commit()
 
     def close(self) -> None:
         with self._lock:
             self.conn.close()
+
+    # ── llm profile ─────────────────────────────────────────
+    def create_llm_profile(
+        self, *, name: str, provider: str, base_url: str, model: str
+    ) -> str:
+        profile = LLMProfile.new(
+            name=name, provider=provider, base_url=base_url, model=model
+        )
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO llm_profile "
+                "(id,name,provider,base_url,model,credential_ref,source,is_active,"
+                "last_test_status,last_test_message,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,0,NULL,NULL,?,?)",
+                (
+                    profile.id,
+                    profile.name,
+                    profile.provider,
+                    profile.base_url,
+                    profile.model,
+                    profile.credential_ref,
+                    profile.source,
+                    profile.created_at,
+                    profile.updated_at,
+                ),
+            )
+            self.conn.commit()
+        return profile.id
+
+    @staticmethod
+    def _profile_row(row: sqlite3.Row | None) -> dict | None:
+        return dict(row) if row else None
+
+    def list_llm_profiles(self) -> list[dict]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT * FROM llm_profile WHERE source='user' "
+                "ORDER BY created_at DESC, rowid DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_llm_profile(self, profile_id: str) -> dict | None:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM llm_profile WHERE id=?", (profile_id,)
+            ).fetchone()
+        return self._profile_row(row)
+
+    def update_llm_profile(self, profile_id: str, **changes) -> dict | None:
+        allowed = {"name", "provider", "base_url", "model", "last_test_status", "last_test_message"}
+        unknown = set(changes) - allowed
+        if unknown:
+            raise ValueError(f"unsupported profile fields: {', '.join(sorted(unknown))}")
+        if not changes:
+            return self.get_llm_profile(profile_id)
+        assignments = ", ".join(f"{key}=?" for key in changes)
+        values = list(changes.values()) + [_now_iso(), profile_id]
+        with self._lock:
+            self.conn.execute(
+                f"UPDATE llm_profile SET {assignments}, updated_at=? WHERE id=?",
+                values,
+            )
+            self.conn.commit()
+        return self.get_llm_profile(profile_id)
+
+    def activate_llm_profile(self, profile_id: str) -> dict | None:
+        with self._lock:
+            target = self.conn.execute(
+                "SELECT id FROM llm_profile WHERE id=? AND source='user'",
+                (profile_id,),
+            ).fetchone()
+            if target is None:
+                return None
+            self.conn.execute("UPDATE llm_profile SET is_active=0 WHERE source='user'")
+            self.conn.execute(
+                "UPDATE llm_profile SET is_active=1, updated_at=? WHERE id=?",
+                (_now_iso(), profile_id),
+            )
+            self.conn.commit()
+            row = self.conn.execute(
+                "SELECT * FROM llm_profile WHERE id=?", (profile_id,)
+            ).fetchone()
+        return self._profile_row(row)
+
+    def get_active_llm_profile(self) -> dict | None:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM llm_profile WHERE source='user' AND is_active=1 LIMIT 1"
+            ).fetchone()
+        return self._profile_row(row)
+
+    def delete_llm_profile(self, profile_id: str) -> dict | None:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM llm_profile WHERE id=? AND source='user'",
+                (profile_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            was_active = bool(row["is_active"])
+            self.conn.execute("DELETE FROM llm_profile WHERE id=?", (profile_id,))
+            if was_active:
+                fallback = self.conn.execute(
+                    "SELECT id FROM llm_profile WHERE source='user' "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                ).fetchone()
+                if fallback:
+                    self.conn.execute(
+                        "UPDATE llm_profile SET is_active=1, updated_at=? WHERE id=?",
+                        (_now_iso(), fallback["id"]),
+                    )
+            self.conn.commit()
+        return dict(row)
 
     # ── dataset ─────────────────────────────────────────────
     def create_dataset(
@@ -150,6 +339,32 @@ class Store:
                 ).fetchall()
             ]
             self.conn.execute("DELETE FROM chart WHERE session_id=?", (session_id,))
+            execution_ids = [
+                r["id"] for r in self.conn.execute(
+                    "SELECT id FROM execution WHERE session_id=?", (session_id,)
+                ).fetchall()
+            ]
+            claim_ids = [
+                r["id"] for r in self.conn.execute(
+                    "SELECT id FROM claim WHERE session_id=?", (session_id,)
+                ).fetchall()
+            ]
+            if execution_ids:
+                placeholders = ",".join("?" for _ in execution_ids)
+                self.conn.execute(
+                    f"DELETE FROM artifact WHERE execution_id IN ({placeholders})", execution_ids
+                )
+                self.conn.execute(
+                    f"DELETE FROM execution WHERE id IN ({placeholders})", execution_ids
+                )
+            if claim_ids:
+                placeholders = ",".join("?" for _ in claim_ids)
+                self.conn.execute(
+                    f"DELETE FROM claim_evidence WHERE claim_id IN ({placeholders})", claim_ids
+                )
+                self.conn.execute(
+                    f"DELETE FROM claim WHERE id IN ({placeholders})", claim_ids
+                )
             self.conn.execute("DELETE FROM trace_event WHERE session_id=?", (session_id,))
             self.conn.execute("DELETE FROM message WHERE session_id=?", (session_id,))
             self.conn.execute("DELETE FROM session WHERE id=?", (session_id,))
@@ -250,3 +465,178 @@ class Store:
                 "SELECT * FROM chart WHERE id=?", (chart_id,)
             ).fetchone()
         return dict(row) if row else None
+
+    # ── structured provenance ───────────────────────────────
+    def create_dataset_snapshot(self, dataset_id: str, file_hash: str, schema: dict) -> str:
+        snapshot_id = _uid()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO dataset_snapshot (id,dataset_id,file_hash,schema_json) VALUES (?,?,?,?)",
+                (snapshot_id, dataset_id, file_hash, json.dumps(schema, ensure_ascii=False)),
+            )
+            self.conn.commit()
+        return snapshot_id
+
+    def add_execution(
+        self, *, session_id: str, run_id: str, tool_name: str, code: str,
+        status: str, environment: dict, code_hash: str | None = None,
+        started_at: str | None = None, finished_at: str | None = None,
+    ) -> str:
+        execution_id = _uid()
+        import hashlib
+        digest = code_hash or hashlib.sha256(code.encode("utf-8")).hexdigest()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO execution "
+                "(id,session_id,run_id,tool_name,code,code_hash,started_at,finished_at,status,environment_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (execution_id, session_id, run_id, tool_name, code, digest,
+                 started_at, finished_at, status, json.dumps(environment, ensure_ascii=False)),
+            )
+            self.conn.commit()
+        return execution_id
+
+    def save_provenance(self, recorder) -> None:
+        """Persist recorder records while retaining their immutable ids."""
+        with self._lock:
+            for record in recorder.executions:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO execution "
+                    "(id,session_id,run_id,tool_name,code,code_hash,started_at,finished_at,status,environment_json) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (record.id, record.session_id, record.run_id, record.tool_name,
+                     record.code, record.code_hash, record.started_at, record.finished_at,
+                     record.status, json.dumps(record.environment, ensure_ascii=False)),
+                )
+            for artifact in recorder.artifacts:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO artifact "
+                    "(id,execution_id,kind,name,value_preview,schema_json,unit,source_rows_json,source_columns_json,parent_artifacts_json,lineage_quality,numeric_values_json,metric_id,label,dimensions_json,formula) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (artifact.id, artifact.execution_id, artifact.kind, artifact.name,
+                     artifact.value_preview, json.dumps(artifact.schema, ensure_ascii=False),
+                     artifact.unit, json.dumps(artifact.source_rows, ensure_ascii=False),
+                     json.dumps(artifact.source_columns, ensure_ascii=False),
+                     json.dumps(artifact.parent_artifacts, ensure_ascii=False), artifact.lineage_quality,
+                     json.dumps(artifact.numeric_values, ensure_ascii=False),
+                     artifact.metric_id, artifact.label,
+                     json.dumps(artifact.dimensions, ensure_ascii=False),
+                     artifact.formula),
+                )
+            for claim in recorder.claims:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO claim "
+                    "(id,session_id,answer_event_id,text,kind,value_json,unit,status,numeric_evidence_json,metric_ids_json,semantic_status,metric_claims_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (claim.id, claim.session_id, claim.answer_event_id, claim.text, claim.kind,
+                     json.dumps(claim.value, ensure_ascii=False), claim.unit, claim.status,
+                     json.dumps(claim.numeric_evidence, ensure_ascii=False),
+                     json.dumps(claim.metric_ids, ensure_ascii=False), claim.semantic_status,
+                     json.dumps(claim.metric_claims, ensure_ascii=False)),
+                )
+            for claim_id, artifact_id, relation in recorder.claim_evidence:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO claim_evidence (claim_id,artifact_id,relation) VALUES (?,?,?)",
+                    (claim_id, artifact_id, relation),
+                )
+            self.conn.commit()
+
+    def add_artifact(
+        self, *, execution_id: str, kind: str, name: str, value_preview: str,
+        schema: dict, source_rows: list[str], source_columns: list[str],
+        lineage_quality: str, unit: str | None = None,
+        parent_artifacts: list[str] | None = None,
+        numeric_values: list[float] | None = None,
+        metric_id: str | None = None,
+        label: str | None = None,
+        dimensions: dict | None = None,
+        formula: str | None = None,
+    ) -> str:
+        artifact_id = _uid()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO artifact "
+                "(id,execution_id,kind,name,value_preview,schema_json,unit,source_rows_json,source_columns_json,parent_artifacts_json,lineage_quality,numeric_values_json,metric_id,label,dimensions_json,formula) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (artifact_id, execution_id, kind, name, value_preview,
+                 json.dumps(schema, ensure_ascii=False), unit,
+                 json.dumps(source_rows, ensure_ascii=False),
+                 json.dumps(source_columns, ensure_ascii=False),
+                 json.dumps(parent_artifacts or [], ensure_ascii=False), lineage_quality,
+                 json.dumps(numeric_values or [], ensure_ascii=False),
+                 metric_id, label, json.dumps(dimensions or {}, ensure_ascii=False),
+                 formula),
+            )
+            self.conn.commit()
+        return artifact_id
+
+    def add_claim(
+        self, *, session_id: str, answer_event_id: str, text: str,
+        kind: str, value, unit: str | None, status: str,
+        numeric_evidence: list[dict] | None = None,
+        metric_ids: list[str] | None = None,
+        semantic_status: str = "unverified",
+    ) -> str:
+        claim_id = _uid()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO claim (id,session_id,answer_event_id,text,kind,value_json,unit,status,numeric_evidence_json,metric_ids_json,semantic_status,metric_claims_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (claim_id, session_id, answer_event_id, text, kind,
+                 json.dumps(value, ensure_ascii=False), unit, status,
+                 json.dumps(numeric_evidence or [], ensure_ascii=False),
+                 json.dumps(metric_ids or [], ensure_ascii=False), semantic_status,
+                 json.dumps([], ensure_ascii=False)),
+            )
+            self.conn.commit()
+        return claim_id
+
+    def add_claim_evidence(self, claim_id: str, artifact_id: str, relation: str) -> None:
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO claim_evidence (claim_id,artifact_id,relation) VALUES (?,?,?)",
+                (claim_id, artifact_id, relation),
+            )
+            self.conn.commit()
+
+    def list_provenance(self, session_id: str) -> dict[str, list[dict]]:
+        with self._lock:
+            snapshots = self.conn.execute(
+                "SELECT * FROM dataset_snapshot WHERE dataset_id=(SELECT dataset_id FROM session WHERE id=?) ORDER BY created_at",
+                (session_id,),
+            ).fetchall()
+            executions = self.conn.execute(
+                "SELECT * FROM execution WHERE session_id=? ORDER BY started_at, rowid", (session_id,)
+            ).fetchall()
+            execution_ids = [row["id"] for row in executions]
+            artifacts = []
+            if execution_ids:
+                marks = ",".join("?" for _ in execution_ids)
+                artifacts = self.conn.execute(
+                    f"SELECT * FROM artifact WHERE execution_id IN ({marks}) ORDER BY rowid", execution_ids
+                ).fetchall()
+            claims = self.conn.execute(
+                "SELECT * FROM claim WHERE session_id=? ORDER BY rowid", (session_id,)
+            ).fetchall()
+            claim_ids = [row["id"] for row in claims]
+            evidence = []
+            if claim_ids:
+                marks = ",".join("?" for _ in claim_ids)
+                evidence = self.conn.execute(
+                    f"SELECT * FROM claim_evidence WHERE claim_id IN ({marks}) ORDER BY rowid", claim_ids
+                ).fetchall()
+
+        def decode(row: sqlite3.Row) -> dict:
+            item = dict(row)
+            for key in ("schema_json", "environment_json", "value_json", "numeric_evidence_json", "numeric_values_json", "metric_ids_json", "metric_claims_json", "dimensions_json", "source_rows_json", "source_columns_json", "parent_artifacts_json"):
+                if key in item:
+                    list_fields = {"numeric_evidence_json", "numeric_values_json", "metric_ids_json", "metric_claims_json", "source_rows_json", "source_columns_json", "parent_artifacts_json"}
+                    item[key.removesuffix("_json")] = json.loads(item.pop(key) or ("[]" if key in list_fields else "{}"))
+            return item
+
+        return {
+            "dataset_snapshots": [decode(row) for row in snapshots],
+            "executions": [decode(row) for row in executions],
+            "artifacts": [decode(row) for row in artifacts],
+            "claims": [decode(row) for row in claims],
+            "claim_evidence": [decode(row) for row in evidence],
+        }
