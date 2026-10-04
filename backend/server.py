@@ -309,8 +309,8 @@ async def test_llm_profile(profile_id: str):
     try:
         snapshot = profile.snapshot()
         client = LLM.from_snapshot(snapshot, _secret_store)
-    except Exception as exc:
-        result = ProbeResult.failed(str(exc) if "API Key" in str(exc) else None)
+    except Exception:
+        result = ProbeResult.failed()
     else:
         result = probe_profile(client)
     if row is not None and row.get("source") != "env":

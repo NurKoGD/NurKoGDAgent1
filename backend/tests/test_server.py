@@ -205,6 +205,30 @@ def test_active_profile_snapshot_is_captured_from_current_profile(client):
     assert snapshot.model == "m-one"
 
 
+def test_profile_test_never_returns_provider_exception_details(client, monkeypatch):
+    profile = client.post(
+        "/api/llm-profiles",
+        json={
+            "name": "测试模型",
+            "provider": "custom",
+            "base_url": "https://example.test/v1",
+            "model": "m",
+            "api_key": "secret-key",
+        },
+    ).json()
+
+    def fail_with_secret(*args, **kwargs):
+        raise RuntimeError("API Key secret-key is invalid")
+
+    monkeypatch.setattr(server.LLM, "from_snapshot", fail_with_secret)
+    response = client.post(f"/api/llm-profiles/{profile['id']}/test")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["message"] == "连接失败，请检查地址、模型名或 API Key"
+    assert "secret-key" not in response.text
+
+
 def test_stop_unknown_session_returns_404(client):
     assert client.post("/api/sessions/nope/stop").status_code == 404
 

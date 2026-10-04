@@ -22,6 +22,18 @@ notepad .env          # 把 sk-your-key-here 换成你的 DeepSeek Key
 
 浏览器打开 **http://localhost:5173**
 
+### 配置多个模型
+
+启动后打开左下角齿轮中的“模型连接”，可以添加多个个人模型配置，并随时启用其中一个。
+首版支持 OpenAI Chat Completions 兼容接口：配置必须能够处理 `model`、`messages`、`tools` 和 `tool_calls`。
+因此 DeepSeek、OpenAI、OpenRouter、通义千问兼容入口以及其他明确声明兼容该协议的服务通常可以使用，
+但不支持工具调用的纯文本模型不能完成完整的数据分析流程。
+
+API Key 只保存到本机操作系统凭据管理器，不写入浏览器 `localStorage`、SQLite、聊天事件或分析日志。
+连接测试会区分“可对话”和“支持工具调用”；运行中的分析固定使用启动时的模型，切换只影响下一轮提问。
+
+如果不在前端配置模型，项目仍会读取 `.env` 中的 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`。
+
 > ⚠️ 用 `localhost`，不要用 `127.0.0.1` —— vite 默认绑在 IPv6 上。
 
 ### 手动启动（如果一键脚本有问题）
@@ -66,11 +78,11 @@ npm run dev
 ## 架构
 
 ```
-前端  React + Vite + Tailwind + ECharts
+前端  React + Vite + Tailwind
         ↑ HTTP + SSE
 后端  FastAPI（薄薄一层：收请求、存事件、推事件）
         ↑
-★ Agent 内核（手写 ReAct，150 行，零框架）
+★ Agent 内核（手写 ReAct，核心循环 109 行，零框架）
         它不返回结果，而是产出一个**事件序列**
         ↑
 工具层  inspect_data | run_python
@@ -111,7 +123,7 @@ def run_analysis(question, llm, ctx) -> Iterator[Event]:
 | `backend/agent.py` | ★ **主循环**，项目心脏 |
 | `backend/sandbox.py` | 代码沙箱（变量持久化 / 白名单 / AST 兜底）|
 | `backend/tools.py` | 工具层（两个工具 + 给模型看的说明书）|
-| `backend/events.py` | 事件契约 |
+| `backend/events.py` | 事件契约（7 种事件）|
 | `backend/llm.py` | LLM 封装 + 测试替身 FakeLLM |
 | `backend/server.py` | FastAPI + SSE |
 | `frontend/` | React 界面 |
