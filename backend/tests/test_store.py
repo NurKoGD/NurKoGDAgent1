@@ -68,6 +68,35 @@ def test_chart_roundtrip(store, sid):
     assert store.get_chart("abc123")["file_path"] == "/tmp/abc123.png"
 
 
+def test_chart_roundtrip_with_interactive_spec(store, sid):
+    spec = {
+        "schema_version": 1,
+        "chart_type": "bar",
+        "title": "金额",
+        "categories": ["甲", "乙"],
+        "series": [{"name": "金额", "data": [10.0, 20.0]}],
+        "unit": "元",
+    }
+    store.add_chart(
+        sid,
+        "interactive-1",
+        "/tmp/interactive-1.png",
+        spec=spec,
+        render_mode="interactive",
+    )
+
+    chart = store.get_chart("interactive-1")
+    assert chart["render_mode"] == "interactive"
+    assert chart["spec"] == spec
+
+
+def test_old_image_chart_roundtrip_has_no_spec(store, sid):
+    store.add_chart(sid, "legacy-1", "/tmp/legacy-1.png")
+    chart = store.get_chart("legacy-1")
+    assert chart["render_mode"] == "image"
+    assert chart["spec"] is None
+
+
 def test_get_missing_chart_returns_none(store):
     assert store.get_chart("nope") is None
 

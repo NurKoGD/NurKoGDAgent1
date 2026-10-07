@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS trace_event (
 );
 CREATE TABLE IF NOT EXISTS chart (
     id TEXT PRIMARY KEY, session_id TEXT, file_path TEXT,
+    spec_json TEXT, render_mode TEXT NOT NULL DEFAULT 'image',
+    title TEXT, chart_type TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS dataset_snapshot (
@@ -104,6 +106,19 @@ class Store:
         self.conn.row_factory = sqlite3.Row      # ← 让查询结果能按列名取，比下标好读
         with self._lock:
             self.conn.executescript(SCHEMA)
+            chart_columns = {
+                row["name"] for row in self.conn.execute("PRAGMA table_info(chart)").fetchall()
+            }
+            for column, definition in (
+                ("spec_json", "TEXT"),
+                ("render_mode", "TEXT NOT NULL DEFAULT 'image'"),
+                ("title", "TEXT"),
+                ("chart_type", "TEXT"),
+            ):
+                if column not in chart_columns:
+                    self.conn.execute(
+                        f"ALTER TABLE chart ADD COLUMN {column} {definition}"
+                    )
             columns = {
                 row["name"] for row in self.conn.execute("PRAGMA table_info(claim)").fetchall()
             }
@@ -470,12 +485,32 @@ class Store:
         ]
 
     # ── chart ───────────────────────────────────────────────
-    def add_chart(self, session_id: str, chart_id: str, file_path: str) -> None:
+    def add_chart(
+        self,
+        session_id: str,
+        chart_id: str,
+        file_path: str,
+        *,
+        spec: dict | None = None,
+        render_mode: str | None = None,
+    ) -> None:
+        mode = render_mode or ("interactive" if spec is not None else "image")
+        title = spec.get("title") if isinstance(spec, dict) else None
+        chart_type = spec.get("chart_type") if isinstance(spec, dict) else None
         with self._lock:
             self.conn.execute(
-                "INSERT OR REPLACE INTO chart (id,session_id,file_path)"
-                " VALUES (?,?,?)",
-                (chart_id, session_id, file_path),
+                "INSERT OR REPLACE INTO chart "
+                "(id,session_id,file_path,spec_json,render_mode,title,chart_type)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (
+                    chart_id,
+                    session_id,
+                    file_path,
+                    json.dumps(spec, ensure_ascii=False) if spec is not None else None,
+                    mode,
+                    title,
+                    chart_type,
+                ),
             )
             self.conn.commit()
 
@@ -484,7 +519,15 @@ class Store:
             row = self.conn.execute(
                 "SELECT * FROM chart WHERE id=?", (chart_id,)
             ).fetchone()
-        return dict(row) if row else None
+        if row is None:
+            return None
+        result = dict(row)
+        result["spec"] = (
+            json.loads(result["spec_json"])
+            if result.get("spec_json")
+            else None
+        )
+        return result
 
     # ── structured provenance ───────────────────────────────
     def create_dataset_snapshot(self, dataset_id: str, file_hash: str, schema: dict) -> str:

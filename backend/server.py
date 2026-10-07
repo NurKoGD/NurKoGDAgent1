@@ -532,9 +532,22 @@ def _run_agent(
             store.record_event(event)
             store.save_provenance(ctx.provenance)
 
+            published_chart_ids: set[str] = set()
+            for publication in ctx.tool_ctx.sandbox.consume_chart_publications():
+                publication_id = publication.get("chart_id")
+                if not isinstance(publication_id, str):
+                    continue
+                published_chart_ids.add(publication_id)
+                store.add_chart(
+                    session_id,
+                    publication_id,
+                    str(Path(CHART_DIR) / f"{publication_id}.png"),
+                    spec=publication.get("spec"),
+                )
+
             # 出图了就把图表记录存下来，前端才能通过 /api/charts/{id} 取到
             chart_id = getattr(event, "chart_id", None)
-            if chart_id:
+            if chart_id and chart_id not in published_chart_ids:
                 store.add_chart(
                     session_id, chart_id, str(Path(CHART_DIR) / f"{chart_id}.png")
                 )
@@ -650,3 +663,16 @@ async def get_chart(chart_id: str):
     if row is None or not Path(row["file_path"]).exists():
         raise HTTPException(404, "chart not found")
     return FileResponse(row["file_path"], media_type="image/png")
+
+
+@app.get("/api/charts/{chart_id}/spec")
+async def get_chart_spec(chart_id: str):
+    row = get_store().get_chart(chart_id)
+    if row is None or row.get("spec") is None:
+        raise HTTPException(404, "interactive chart spec not found")
+    return {
+        "chart_id": chart_id,
+        "render_mode": row.get("render_mode") or "interactive",
+        "spec": row["spec"],
+        "image_url": f"/api/charts/{chart_id}",
+    }

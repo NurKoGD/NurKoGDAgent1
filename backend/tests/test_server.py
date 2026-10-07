@@ -157,6 +157,47 @@ def test_chart_404_for_unknown_id(client):
     assert client.get("/api/charts/nope").status_code == 404
 
 
+def test_chart_spec_endpoint_returns_interactive_json(client):
+    did = _upload(client)
+    sid = client.post(
+        "/api/sessions", json={"dataset_id": did, "title": "t"}
+    ).json()["session_id"]
+    spec = {
+        "schema_version": 1,
+        "chart_type": "line",
+        "title": "金额",
+        "categories": ["甲", "乙"],
+        "series": [{"name": "金额", "data": [1.0, 2.0]}],
+    }
+    server.get_store().add_chart(
+        sid,
+        "chart-1",
+        str(Path(server.CHART_DIR) / "chart-1.png"),
+        spec=spec,
+        render_mode="interactive",
+    )
+
+    response = client.get("/api/charts/chart-1/spec")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "chart_id": "chart-1",
+        "render_mode": "interactive",
+        "spec": spec,
+        "image_url": "/api/charts/chart-1",
+    }
+
+
+def test_chart_spec_endpoint_returns_404_for_image_only_chart(client):
+    did = _upload(client)
+    sid = client.post(
+        "/api/sessions", json={"dataset_id": did, "title": "t"}
+    ).json()["session_id"]
+    server.get_store().add_chart(sid, "legacy-1", "/tmp/legacy-1.png")
+
+    assert client.get("/api/charts/legacy-1/spec").status_code == 404
+
+
 def test_get_dataset_by_id(client):
     """按 id 取数据集 —— 切换历史会话时前端靠它把顶部和预览区对上。"""
     did = _upload(client)
