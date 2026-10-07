@@ -47,6 +47,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from backend.charting import normalize_chart_spec
+
 # 单个工具返回值的字符上限。注意：省略提示也要算在长度内。
 MAX_OUTPUT_CHARS = 3000
 
@@ -147,6 +149,8 @@ class Sandbox:
 
         # ← 语法：str | None 表示"字符串 或 空值(None)"
         self._chart_id: str | None = None
+        self._chart_spec: dict | None = None
+        self._chart_publications: list[dict] = []
         self._metric_publications: list[dict] = []
 
         # 这个字典 = "模型写的代码所看到的世界"。
@@ -159,6 +163,7 @@ class Sandbox:
             "data": df,
             "df": df,          # 两个名字都提供，模型爱用哪个都行
             "save_chart": self.save_chart,            # ← 出图入口
+            "publish_chart": self.publish_chart,
             "publish_metric": self.publish_metric,
             "publish_fact": self.publish_fact,
         }
@@ -169,11 +174,38 @@ class Sandbox:
 
         文件名由服务端生成，模型无法指定路径。
         """
-        chart_id = uuid.uuid4().hex        # uuid4() 生成随机 ID，.hex 取十六进制字符串
+        chart_id = self._chart_id or uuid.uuid4().hex
         # ← 语法：Path 对象用 / 拼路径（不是除法！），等价于 os.path.join
         plt.savefig(self.chart_dir / f"{chart_id}.png", bbox_inches="tight", dpi=110)
         plt.close("all")
         self._chart_id = chart_id
+        return chart_id
+
+    def publish_chart(
+        self,
+        *,
+        chart_type: str,
+        title: str,
+        categories: list,
+        series: list[dict],
+        unit: str | None = None,
+        x_axis: dict | None = None,
+        y_axis: dict | None = None,
+    ) -> str:
+        """Publish a validated interactive chart specification."""
+        spec = normalize_chart_spec(
+            chart_type=chart_type,
+            title=title,
+            categories=categories,
+            series=series,
+            unit=unit,
+            x_axis=x_axis,
+            y_axis=y_axis,
+        )
+        chart_id = self._chart_id or uuid.uuid4().hex
+        self._chart_id = chart_id
+        self._chart_spec = spec
+        self._chart_publications = [{"chart_id": chart_id, "spec": spec}]
         return chart_id
 
     def publish_metric(
@@ -331,12 +363,19 @@ class Sandbox:
         self._metric_publications.clear()
         return publications
 
+    def consume_chart_publications(self) -> list[dict]:
+        publications = list(self._chart_publications)
+        self._chart_publications.clear()
+        return publications
+
     # ── 执行 ────────────────────────────────────────────────
     def run(self, code: str) -> Observation:
         """执行一次代码。**永不抛异常**——出错也返回 Observation(ok=False)。"""
         # 每次执行前清空，否则会把上一次的输出和图表混进来
         self._stdout = io.StringIO()
         self._chart_id = None
+        self._chart_spec = None
+        self._chart_publications.clear()
         self._metric_publications.clear()
 
         try:

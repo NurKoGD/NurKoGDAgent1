@@ -164,6 +164,46 @@ def test_save_chart_records_chart_id(sb):
     assert obs.chart_id is not None
 
 
+def test_publish_chart_records_valid_spec_and_chart_id(sb):
+    obs = sb.run(
+        "publish_chart("
+        "chart_type='bar', title='金额', categories=['甲','乙'], "
+        "series=[{'name':'金额','data':[10, 20]}], unit='元')"
+    )
+
+    assert obs.ok, obs.result
+    assert obs.chart_id is not None
+    published = sb.consume_chart_publications()
+    assert published[0]["chart_id"] == obs.chart_id
+    assert published[0]["spec"]["series"][0]["data"] == [10.0, 20.0]
+
+
+def test_publish_chart_rejects_invalid_spec_without_breaking_sandbox(sb):
+    obs = sb.run(
+        "publish_chart("
+        "chart_type='bar', title='金额', categories=['甲'], "
+        "series=[{'name':'金额','data':[10, 20]}])"
+    )
+
+    assert obs.ok is False
+    assert "长度" in obs.result or "length" in obs.result.lower()
+
+
+def test_save_chart_and_publish_chart_reuse_one_chart_id(sb):
+    obs = sb.run(
+        "import matplotlib.pyplot as plt\n"
+        "publish_chart(chart_type='line', title='金额', "
+        "categories=['甲','乙'], series=[{'name':'金额','data':[1,2]}])\n"
+        "plt.plot([1, 2])\n"
+        "save_chart()"
+    )
+
+    assert obs.ok, obs.result
+    assert obs.chart_id is not None
+    assert len(sb.consume_chart_publications()) == 1
+    assert (sb.chart_dir / f"{obs.chart_id}.png").exists()
+
+
 def test_plot_uses_chinese_font():
     """画图必须配中文字体 —— 否则图上所有中文都变成方块 ▯▯▯。
 

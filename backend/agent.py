@@ -91,7 +91,9 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析助手。用户提供了一�
 4. 变量在多次 run_python 调用之间会保留，可以分步计算。
 5. 代码报错时，仔细阅读错误信息并修正代码后重试；不要用 inspect 或导入内部模块来查询接口。
 6. 得到足够信息后，直接用自然语言给出结论，不要再调用工具。结论中要包含具体数字。
-7. 需要画图时，使用 matplotlib 并调用 save_chart() 保存。
+7. 需要画图时，使用 matplotlib，并把同一段代码计算出的分类和系列数据同步传给 publish_chart()，
+   这样最终结论区可以显示交互式图表；需要 PNG 兼容图时，再调用 save_chart() 保存。
+   publish_chart() 的 chart_type 只支持 bar、line、scatter、pie，使用英文参数名。
 8. 先按当前 CSV 实际列名和内容识别分析对象，不要假设数据一定是销售场景。对最终结论中的关键事实（分类、日期、布尔值、排名和数值），用 publish_fact() 分别发布；旧场景也可用 publish_metric()。固定使用英文参数名（不要使用中文关键字参数名），旧接口示例的 metric_id="..." 仍然有效，业务值可中文：
    publish_fact(fact_id="best_month", fact_type="category", subject="月份", predicate="销售额最高", value="九月", label="销售额最高月份", required_dimensions={{"指标":"销售额"}}, context_dimensions={{"排名":1}}, formula="按月份汇总后取最大值", source_columns=["月份","金额"])
    数值支持结果也要单独发布为 numeric fact，并填写 unit。required_dimensions 是区分事实语义的必要条件；context_dimensions 只作背景，不要求答案逐字复述。
