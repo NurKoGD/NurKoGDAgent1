@@ -39,6 +39,17 @@ export interface AgentEvent {
   claims?: Array<Record<string, unknown>>
   evidence_artifact_ids?: string[]
   numeric_evidence?: Array<{ text: string; status: 'computed' | 'computed_exact' | 'computed_coarse' | 'semantic_mismatch' | 'model_stated' | 'unverified'; artifact_ids: string[]; metric_id?: string; metric_ids?: string[] }>
+  fact_evidence?: FactEvidence[]
+}
+
+export interface FactEvidence {
+  text: string
+  status: string
+  artifact_ids: string[]
+  fact_id?: string
+  fact_type?: string
+  label?: string
+  unit?: string
 }
 
 /** 一轮问答：问什么、Agent 怎么做的、答什么。 */
@@ -66,6 +77,7 @@ export interface Turn {
   claims: Array<Record<string, unknown>>
   evidenceArtifactIds: string[]
   numericEvidence: Array<{ text: string; status: 'computed' | 'computed_exact' | 'computed_coarse' | 'semantic_mismatch' | 'model_stated' | 'unverified'; artifact_ids: string[]; metric_id?: string; metric_ids?: string[] }>
+  factEvidence: FactEvidence[]
 }
 
 /** 空的一轮（问题事件刚到时还没答案）。 */
@@ -84,6 +96,7 @@ export function emptyTurn(question: string, pending = false): Turn {
     claims: [],
     evidenceArtifactIds: [],
     numericEvidence: [],
+    factEvidence: [],
     pending,
   }
 }
@@ -128,6 +141,7 @@ export function deriveTurns(events: AgentEvent[]): Turn[] {
       cur.claims = e.claims ?? []
       cur.evidenceArtifactIds = e.evidence_artifact_ids ?? []
       cur.numericEvidence = e.numeric_evidence ?? []
+      cur.factEvidence = e.fact_evidence ?? []
     } else {
       cur.steps.push(e)
     }
@@ -159,4 +173,14 @@ export function answerStatus(t: Turn): AnswerStatus {
   if (t.substitutedCount > 0) return 'substituted'
   if (t.unverified.length > 0) return 'legacy'
   return 'none'
+}
+
+export function semanticStatusLabel(status: unknown): string {
+  if (status === 'computed_exact') return '代码计算且语义已确认'
+  if (status === 'computed_partial') return '部分语义已确认'
+  if (status === 'computed_coarse') return '代码计算，语义待确认'
+  if (status === 'semantic_mismatch') return '计算存在，但语义不一致'
+  if (status === 'computed') return '代码计算'
+  if (status === 'model_stated' || status === 'unverified') return '模型给出，需复核'
+  return String(status ?? '未验证')
 }

@@ -4,6 +4,7 @@
 """
 import pandas as pd
 
+import backend.provenance as provenance
 from backend.provenance import (
     ProvenanceRecorder,
     annotate_answer_numbers,
@@ -117,6 +118,37 @@ def test_number_extraction_ignores_markdown_code_blocks(tmp_path):
     assert [item["text"] for item in evidence] == ["10"]
 
 
+def test_number_evidence_does_not_split_date_components_into_numeric_claims(tmp_path):
+    df = pd.DataFrame({"month": ["2026-06"], "revenue": [59731.5]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run(
+        {"code": "print('2026-06 59731.5 694684')"},
+        ctx,
+    )
+
+    evidence = annotate_answer_numbers(
+        "2026-06 的销售额为 59,731.5 元，总额为 694,684 元。",
+        recorder.artifacts,
+    )
+
+    assert [item["text"] for item in evidence] == ["59,731.5", "694,684"]
+
+
+def test_number_evidence_does_not_show_markdown_list_ordinals(tmp_path):
+    df = pd.DataFrame({"value": [1, 2]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run({"code": "print('1 2026-06 59731.5')"}, ctx)
+
+    evidence = annotate_answer_numbers(
+        "1. 2026-06：销售额 59,731.5 元。\n2. 2026-05：销售额 58,775.5 元。",
+        recorder.artifacts,
+    )
+
+    assert [item["text"] for item in evidence] == ["59,731.5", "58,775.5"]
+
+
 def test_publish_metric_creates_semantic_artifact(tmp_path):
     df = pd.DataFrame({"月份": ["九月"], "金额": [2374.5]})
     recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
@@ -171,6 +203,145 @@ def test_metric_number_evidence_distinguishes_exact_and_coarse_semantics(tmp_pat
     assert evidence[0]["metric_id"] == "sales_september"
     assert evidence[1]["status"] == "computed_coarse"
     assert evidence[1]["metric_id"] == "sales_september"
+
+
+def test_required_dimensions_can_match_without_repeating_context_dimensions(tmp_path):
+    df = pd.DataFrame({"month": ["2024-09"], "revenue": [100]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    observation = RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='best_revenue_month', fact_type='category', "
+                "subject='month', predicate='highest revenue', value='2024-09', "
+                "required_dimensions={'measure': 'revenue'}, "
+                "context_dimensions={'rank': 1}, "
+                "source_columns=['month', 'revenue'])\n"
+                "publish_fact(fact_id='best_revenue_value', fact_type='numeric', "
+                "subject='revenue', predicate='value for highest month', value=100, "
+                "unit='USD', required_dimensions={'month': '2024-09', 'measure': 'revenue'}, "
+                "context_dimensions={'rank': 1}, source_columns=['month', 'revenue'])"
+            )
+        },
+        ctx,
+    )
+
+    assert observation.ok is True, observation.result
+    month_evidence = provenance.annotate_answer_facts(
+        "2024年9月 had the highest revenue.",
+        recorder.artifacts,
+    )
+    number_evidence = annotate_answer_numbers("Revenue was $100 for 9月.", recorder.artifacts)
+
+    assert month_evidence[0]["status"] == "computed_exact"
+    assert month_evidence[0]["fact_id"] == "best_revenue_month"
+    assert number_evidence[0]["status"] == "computed_exact"
+    assert number_evidence[0]["metric_id"] == "best_revenue_value"
+
+
+def test_non_numeric_department_fact_is_semantically_confirmed(tmp_path):
+    df = pd.DataFrame(
+        {"department": ["研发部", "研发部", "销售部"], "employee_id": [1, 2, 3]}
+    )
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    observation = RunPythonTool().run(
+        {
+            "code": (
+                "counts = data.groupby('department')['employee_id'].count()\n"
+                "best_department = counts.idxmax()\n"
+                "publish_fact(fact_id='largest_department', fact_type='category', "
+                "subject='department', predicate='has the most employees', "
+                "value=best_department, label='部门员工数最多', "
+                "required_dimensions={'统计对象': '员工'}, "
+                "context_dimensions={'rank': 1}, "
+                "source_columns=['department', 'employee_id'])"
+            )
+        },
+        ctx,
+    )
+
+    assert observation.ok is True, observation.result
+    validated = provenance.validate_metric_claims(
+        [{
+            "fact_id": "largest_department",
+            "value": "研发部",
+            "dimensions": {"统计对象": "员工"},
+        }],
+        recorder.artifacts,
+        answer="研发部的员工数量最多。",
+    )
+    fact_evidence = provenance.annotate_answer_facts(
+        "研发部的员工数量最多。",
+        recorder.artifacts,
+        validated,
+    )
+
+    assert fact_evidence == [
+        {
+            "text": "研发部",
+            "status": "computed_exact",
+            "artifact_ids": [recorder.artifacts[0].id],
+            "fact_id": "largest_department",
+            "fact_type": "category",
+            "label": "部门员工数最多",
+        }
+    ]
+
+
+def test_date_fact_is_semantically_confirmed_with_normalized_answer(tmp_path):
+    df = pd.DataFrame({"event_date": ["2026-10-01"]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    observation = RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='latest_event', fact_type='date', subject='event date', "
+                "predicate='latest', value='2026-10-01', label='Latest event date', "
+                "source_columns=['event_date'])"
+            )
+        },
+        ctx,
+    )
+
+    assert observation.ok is True, observation.result
+    evidence = provenance.annotate_answer_facts(
+        "The latest event occurred on 2026/10/01.", recorder.artifacts
+    )
+
+    assert evidence[0]["status"] == "computed_exact"
+
+
+def test_boolean_fact_is_semantically_confirmed_from_explicit_words(tmp_path):
+    df = pd.DataFrame({"is_anomaly": [True]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    observation = RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='anomaly_detected', fact_type='boolean', subject='device', "
+                "predicate='is anomalous', value=True, label='Anomaly detected', "
+                "source_columns=['is_anomaly'])"
+            )
+        },
+        ctx,
+    )
+
+    assert observation.ok is True, observation.result
+    evidence = provenance.annotate_answer_facts(
+        "The device is anomalous.", recorder.artifacts
+    )
+
+    assert evidence[0]["status"] == "computed_exact"
+
+
+def test_month_aliases_normalize_to_same_semantic_value():
+    assert provenance.normalize_semantic_value("9月", "month") == provenance.normalize_semantic_value(
+        "九月", "month"
+    )
+    assert provenance.normalize_semantic_value("2024-09", "month") == provenance.normalize_semantic_value(
+        "2024年9月", "month"
+    )
 
 
 def test_equal_value_with_conflicting_month_is_semantic_mismatch(tmp_path):
@@ -280,6 +451,80 @@ def test_explicit_metric_claims_are_parsed_and_validated(tmp_path):
     assert validation[0]["artifact_id"] == recorder.artifacts[0].id
 
 
+def test_metric_claims_without_colon_or_array_are_hidden_and_parsed():
+    answer, refs, errors = parse_metric_claims(
+        "结论正文。"
+        '<!-- metric_claims {"fact_id":"best_month","value":"2026-06",'
+        '"dimensions":{"指标":"销售额"}} '
+        '{"fact_id":"best_month_amount","value":59731.5,"unit":"元",'
+        '"dimensions":{"指标":"销售额"}} -->'
+    )
+
+    assert answer == "结论正文。"
+    assert errors == []
+    assert [item["fact_id"] for item in refs] == [
+        "best_month",
+        "best_month_amount",
+    ]
+
+
+def test_malformed_metric_claims_block_is_hidden_but_reported():
+    answer, refs, errors = parse_metric_claims(
+        '结论。<!-- metric_claims {"fact_id":"broken"} {not-json} -->'
+    )
+
+    assert answer == "结论。"
+    assert refs == [{"fact_id": "broken"}]
+    assert errors
+
+
+def test_unterminated_metric_claims_comment_tail_is_hidden():
+    answer, refs, errors = parse_metric_claims(
+        '结论。<!-- metric_claims: [{"fact_id":"broken","value":100}'
+    )
+
+    assert answer == "结论。"
+    assert refs == []
+    assert errors
+
+
+def test_plain_text_metric_claims_tail_is_hidden_and_parsed():
+    answer, refs, errors = parse_metric_claims(
+        "西区占比最高，为 33.54%。\n\n"
+        "metric_claims:\n"
+        "- fact_id: share_west, value: 33.54\n"
+        "- fact_id: share_east, value: 33.39"
+    )
+
+    assert answer == "西区占比最高，为 33.54%。"
+    assert refs == [
+        {"fact_id": "share_west", "value": 33.54},
+        {"fact_id": "share_east", "value": 33.39},
+    ]
+    assert errors == []
+
+
+def test_malformed_plain_text_metric_claims_tail_is_hidden_but_reported():
+    answer, refs, errors = parse_metric_claims(
+        "结论是西区最高。\nmetric_claims:\n- {invalid-json"
+    )
+
+    assert "metric_claims" not in answer
+    assert "- {invalid-json" not in answer
+    assert refs == []
+    assert errors
+
+
+def test_ordinary_metric_claims_mention_is_not_removed():
+    ordinary = "说明：metric_claims 是旧协议名称，不是本答案数据。"
+
+    answer, refs, errors = parse_metric_claims(ordinary)
+
+    assert answer == ordinary
+    assert refs == []
+    assert errors == []
+
+
 def test_explicit_metric_claim_with_wrong_dimension_is_rejected(tmp_path):
     df = pd.DataFrame({"月份": ["九月"], "金额": [100]})
     recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
@@ -300,3 +545,150 @@ def test_explicit_metric_claim_with_wrong_dimension_is_rejected(tmp_path):
     )
 
     assert validate_metric_claims(refs, recorder.artifacts)[0]["status"] == "semantic_mismatch"
+
+
+def test_explicit_fact_claim_must_include_every_required_dimension(tmp_path):
+    df = pd.DataFrame({"department": ["研发部"], "employee_id": [1]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='largest_department', fact_type='category', "
+                "subject='department', predicate='has the most employees', "
+                "value='研发部', label='员工数量最多的部门', "
+                "required_dimensions={'population': 'employees'}, "
+                "source_columns=['department', 'employee_id'])"
+            )
+        },
+        ctx,
+    )
+
+    validation = validate_metric_claims(
+        [{
+            "fact_id": "largest_department",
+            "value": "研发部",
+        }],
+        recorder.artifacts,
+    )
+
+    assert validation[0]["status"] == "semantic_mismatch"
+    assert "必要维度" in validation[0]["reason"]
+
+
+def test_explicit_category_fact_value_must_appear_in_visible_answer(tmp_path):
+    df = pd.DataFrame({"month": ["2024-09"], "revenue": [100]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='best_month', fact_type='category', "
+                "subject='month', predicate='highest revenue', value='2024-09', "
+                "required_dimensions={'measure': 'revenue'}, "
+                "source_columns=['month', 'revenue'])"
+            )
+        },
+        ctx,
+    )
+    assert recorder.artifacts
+    validation = validate_metric_claims(
+        [{
+            "fact_id": "best_month",
+            "value": "September",
+            "dimensions": {"measure": "revenue"},
+        }],
+        recorder.artifacts,
+        answer="Revenue was highest in one month.",
+    )
+
+    evidence = provenance.annotate_answer_facts(
+        "Revenue was highest in one month.",
+        recorder.artifacts,
+        validation,
+    )
+
+    assert evidence == []
+
+
+def test_claim_with_exact_and_coarse_facts_is_reported_as_partial(tmp_path):
+    df = pd.DataFrame({"month": ["2024-09"], "revenue": [100]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = RunContext(
+        session_id="s1",
+        tool_ctx=ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder),
+        provenance=recorder,
+    )
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={"code": (
+                "publish_fact(fact_id='best_month', fact_type='category', subject='month', "
+                "predicate='highest revenue', value='2024-09', label='highest revenue month', "
+                "required_dimensions={'measure': 'revenue'}, source_columns=['month', 'revenue'])\n"
+                "publish_fact(fact_id='best_value', fact_type='numeric', subject='revenue', "
+                "predicate='value in highest month', value=100, unit='USD', "
+                "required_dimensions={'month': '2024-09', 'measure': 'revenue'}, "
+                "source_columns=['month', 'revenue'])\n"
+                "publish_fact(fact_id='baseline', fact_type='numeric', subject='baseline', "
+                "predicate='historical average', value=120, unit='USD', label='平均值', "
+                "source_columns=['revenue'])"
+            )},
+        )]),
+        Reply(
+            content=(
+                "September had the highest revenue, at $100. Baseline was $120.\n"
+                    '<!-- metric_claims: ['
+                    '{"fact_id":"best_month","value":"September","dimensions":{"measure":"revenue"}},'
+                    '{"fact_id":"best_value","value":100,"unit":"USD","dimensions":{"month":"09月","measure":"revenue"}}'
+                    '] -->'
+                ),
+            tool_calls=[],
+        ),
+    ])
+
+    answer = [
+        event for event in run_analysis("Which month had the highest revenue?", llm, ctx)
+        if isinstance(event, AnswerEvent)
+    ][0]
+
+    assert answer.text == "September had the highest revenue, at $100. Baseline was $120."
+    assert [item["status"] for item in answer.fact_evidence] == [
+        "computed_exact",
+        "computed_exact",
+        "computed_coarse",
+    ]
+    assert answer.claims[0]["semantic_status"] == "computed_partial"
+
+
+def test_equal_values_from_different_datasets_are_not_reused_as_fact_evidence(tmp_path):
+    first = ProvenanceRecorder(session_id="session-sales", run_id="run-sales")
+    second = ProvenanceRecorder(session_id="session-hr", run_id="run-hr")
+    sales_df = pd.DataFrame({"month": ["2024-09"], "revenue": [100]})
+    people_df = pd.DataFrame({"department": ["R&D"], "headcount": [100]})
+    RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='sales_total', fact_type='numeric', subject='revenue', "
+                "predicate='total', value=100, unit='USD', source_columns=['revenue'])"
+            )
+        },
+        ToolContext(df=sales_df, sandbox=Sandbox(sales_df, tmp_path / "sales"), provenance=first),
+    )
+    RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='employee_count', fact_type='numeric', subject='headcount', "
+                "predicate='count', value=100, unit='people', source_columns=['headcount'])"
+            )
+        },
+        ToolContext(df=people_df, sandbox=Sandbox(people_df, tmp_path / "people"), provenance=second),
+    )
+
+    sales_evidence = annotate_answer_numbers("Revenue was 100 USD.", first.artifacts)
+    people_evidence = annotate_answer_numbers("Headcount was 100 people.", second.artifacts)
+
+    assert sales_evidence[0]["metric_id"] == "sales_total"
+    assert people_evidence[0]["metric_id"] == "employee_count"
+    assert sales_evidence[0]["artifact_ids"] != people_evidence[0]["artifact_ids"]

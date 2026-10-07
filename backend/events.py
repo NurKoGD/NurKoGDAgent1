@@ -211,6 +211,7 @@ class AnswerEvent(Event):
     claims: list[dict] = Field(default_factory=list)
     evidence_artifact_ids: list[str] = Field(default_factory=list)
     numeric_evidence: list[dict] = Field(default_factory=list)
+    fact_evidence: list[dict] = Field(default_factory=list)
 
 
 class ErrorEvent(Event):

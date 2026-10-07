@@ -1,4 +1,8 @@
 from backend.store import Store
+from backend.provenance import ProvenanceRecorder
+from backend.sandbox import Sandbox
+from backend.tools import RunPythonTool, ToolContext
+import pandas as pd
 
 
 def test_store_roundtrips_structured_provenance(tmp_path):
@@ -72,4 +76,58 @@ def test_store_roundtrips_structured_provenance(tmp_path):
     assert metric["dimensions"] == {"月份": "九月"}
     assert metric["formula"] == "sum(金额) where 月份='九月'"
     assert data["claim_evidence"][0]["relation"] == "summarized_from"
+    store.close()
+
+
+def test_store_roundtrips_generic_fact_fields_from_recorder(tmp_path):
+    store = Store(str(tmp_path / "generic-facts.db"))
+    dataset_id = store.create_dataset("d", "people.csv", {}, "/tmp/people.csv")
+    session_id = store.create_session(dataset_id, "s")
+    recorder = ProvenanceRecorder(session_id=session_id, run_id="run-facts")
+    df = pd.DataFrame({"department": ["R&D", "Sales"], "employee_id": [1, 2]})
+    observation = RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='largest_department', fact_type='category', "
+                "subject='department', predicate='has most employees', value='R&D', "
+                "label='Department with most employees', "
+                "required_dimensions={'measure': 'employee count'}, "
+                "context_dimensions={'rank': 1}, "
+                "formula='group by department and count employees', "
+                "source_columns=['department', 'employee_id'])"
+            )
+        },
+        ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder),
+    )
+    assert observation.ok is True, observation.result
+    artifact = recorder.artifacts[0]
+    fact_evidence = [{
+        "text": "R&D",
+        "status": "computed_exact",
+        "artifact_ids": [artifact.id],
+        "fact_id": "largest_department",
+        "fact_type": "category",
+    }]
+    recorder.add_claim(
+        answer_event_id=f"{session_id}:1",
+        text="R&D has the most employees.",
+        status="derived",
+        semantic_status="computed_exact",
+        metric_ids=["largest_department"],
+        fact_evidence=fact_evidence,
+    )
+
+    store.save_provenance(recorder)
+    data = store.list_provenance(session_id)
+
+    saved_artifact = data["artifacts"][0]
+    assert saved_artifact["fact_id"] == "largest_department"
+    assert saved_artifact["fact_type"] == "category"
+    assert saved_artifact["subject"] == "department"
+    assert saved_artifact["predicate"] == "has most employees"
+    assert saved_artifact["fact_value"] == "R&D"
+    assert saved_artifact["value_candidates"] == ["R&D"]
+    assert saved_artifact["required_dimensions"] == {"measure": "employee count"}
+    assert saved_artifact["context_dimensions"] == {"rank": 1}
+    assert data["claims"][0]["fact_evidence"] == fact_evidence
     store.close()

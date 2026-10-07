@@ -150,10 +150,15 @@ class RunPythonTool:
         "变量在多次调用之间会保留，可以分步计算（例如先筛选，再对结果汇总）。"
         "需要画图时，先 import matplotlib.pyplot as plt，绘图完成后调用 save_chart() 保存，"
         "不要使用 plt.savefig。"
-        "如果某个结果需要在最终结论中作为可核验指标使用，请调用 publish_metric() 发布它，"
-        "并使用英文关键字参数：metric_id、label、value、unit、dimensions、formula、source_columns。"
-        "不要使用中文关键字参数；例如 publish_metric(metric_id='best_month', label='销售额最高月份', "
-        "value=..., unit='元', dimensions={'月份': ...}, formula='...', source_columns=[...])。"
+        "结论有可核验的分类、日期、布尔或数值结果时，调用 publish_fact() 分别发布每个核心事实；"
+        "使用英文参数 fact_id、fact_type、subject、predicate、value、required_dimensions、"
+        "context_dimensions、formula、source_columns，业务值可以中文。"
+        "例如 publish_fact(fact_id='best_department', fact_type='category', subject='部门', "
+        "predicate='员工数最多', value=best_department, label='员工数最多的部门', "
+        "required_dimensions={'统计对象':'员工'}, context_dimensions={'排名':1}, "
+        "formula='按部门统计员工后取最大值', source_columns=['部门','员工编号'])。"
+        "数值支持结果也要作为独立 numeric fact 发布，并提供 unit。"
+        "publish_metric() 仍兼容旧代码。"
     )
 
     args_schema = RunPythonArgs

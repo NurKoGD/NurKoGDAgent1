@@ -59,13 +59,15 @@ CREATE TABLE IF NOT EXISTS artifact (
     unit TEXT, source_rows_json TEXT, source_columns_json TEXT,
     parent_artifacts_json TEXT, lineage_quality TEXT NOT NULL,
     numeric_values_json TEXT,
-    metric_id TEXT, label TEXT, dimensions_json TEXT, formula TEXT
+    metric_id TEXT, label TEXT, dimensions_json TEXT, formula TEXT,
+    fact_id TEXT, fact_type TEXT, subject TEXT, predicate TEXT, fact_value_json TEXT,
+    value_candidates_json TEXT, required_dimensions_json TEXT, context_dimensions_json TEXT
 );
 CREATE TABLE IF NOT EXISTS claim (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, answer_event_id TEXT NOT NULL,
     text TEXT NOT NULL, kind TEXT NOT NULL, value_json TEXT,
     unit TEXT, status TEXT NOT NULL, numeric_evidence_json TEXT,
-    metric_ids_json TEXT, semantic_status TEXT, metric_claims_json TEXT
+    metric_ids_json TEXT, semantic_status TEXT, metric_claims_json TEXT, fact_evidence_json TEXT
 );
 CREATE TABLE IF NOT EXISTS claim_evidence (
     claim_id TEXT NOT NULL, artifact_id TEXT NOT NULL, relation TEXT NOT NULL,
@@ -113,6 +115,7 @@ class Store:
                 ("metric_ids_json", "TEXT DEFAULT '[]'"),
                 ("semantic_status", "TEXT DEFAULT 'unverified'"),
                 ("metric_claims_json", "TEXT DEFAULT '[]'"),
+                ("fact_evidence_json", "TEXT DEFAULT '[]'"),
             ):
                 if column not in columns:
                     self.conn.execute(
@@ -130,6 +133,14 @@ class Store:
                 ("label", "TEXT"),
                 ("dimensions_json", "TEXT DEFAULT '{}'"),
                 ("formula", "TEXT"),
+                ("fact_id", "TEXT"),
+                ("fact_type", "TEXT"),
+                ("subject", "TEXT"),
+                ("predicate", "TEXT"),
+                ("fact_value_json", "TEXT"),
+                ("value_candidates_json", "TEXT DEFAULT '[]'"),
+                ("required_dimensions_json", "TEXT DEFAULT '{}'"),
+                ("context_dimensions_json", "TEXT DEFAULT '{}'"),
             ):
                 if column not in artifact_columns:
                     self.conn.execute(
@@ -520,8 +531,8 @@ class Store:
             for artifact in recorder.artifacts:
                 self.conn.execute(
                     "INSERT OR REPLACE INTO artifact "
-                    "(id,execution_id,kind,name,value_preview,schema_json,unit,source_rows_json,source_columns_json,parent_artifacts_json,lineage_quality,numeric_values_json,metric_id,label,dimensions_json,formula) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "(id,execution_id,kind,name,value_preview,schema_json,unit,source_rows_json,source_columns_json,parent_artifacts_json,lineage_quality,numeric_values_json,metric_id,label,dimensions_json,formula,fact_id,fact_type,subject,predicate,fact_value_json,value_candidates_json,required_dimensions_json,context_dimensions_json) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (artifact.id, artifact.execution_id, artifact.kind, artifact.name,
                      artifact.value_preview, json.dumps(artifact.schema, ensure_ascii=False),
                      artifact.unit, json.dumps(artifact.source_rows, ensure_ascii=False),
@@ -530,17 +541,23 @@ class Store:
                      json.dumps(artifact.numeric_values, ensure_ascii=False),
                      artifact.metric_id, artifact.label,
                      json.dumps(artifact.dimensions, ensure_ascii=False),
-                     artifact.formula),
+                     artifact.formula, artifact.fact_id, artifact.fact_type,
+                     artifact.subject, artifact.predicate,
+                     json.dumps(artifact.fact_value, ensure_ascii=False),
+                     json.dumps(artifact.value_candidates, ensure_ascii=False),
+                     json.dumps(artifact.required_dimensions, ensure_ascii=False),
+                     json.dumps(artifact.context_dimensions, ensure_ascii=False)),
                 )
             for claim in recorder.claims:
                 self.conn.execute(
                     "INSERT OR REPLACE INTO claim "
-                    "(id,session_id,answer_event_id,text,kind,value_json,unit,status,numeric_evidence_json,metric_ids_json,semantic_status,metric_claims_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "(id,session_id,answer_event_id,text,kind,value_json,unit,status,numeric_evidence_json,metric_ids_json,semantic_status,metric_claims_json,fact_evidence_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (claim.id, claim.session_id, claim.answer_event_id, claim.text, claim.kind,
                      json.dumps(claim.value, ensure_ascii=False), claim.unit, claim.status,
                      json.dumps(claim.numeric_evidence, ensure_ascii=False),
                      json.dumps(claim.metric_ids, ensure_ascii=False), claim.semantic_status,
-                     json.dumps(claim.metric_claims, ensure_ascii=False)),
+                     json.dumps(claim.metric_claims, ensure_ascii=False),
+                     json.dumps(claim.fact_evidence, ensure_ascii=False)),
                 )
             for claim_id, artifact_id, relation in recorder.claim_evidence:
                 self.conn.execute(
@@ -559,13 +576,21 @@ class Store:
         label: str | None = None,
         dimensions: dict | None = None,
         formula: str | None = None,
+        fact_id: str | None = None,
+        fact_type: str | None = None,
+        subject: str | None = None,
+        predicate: str | None = None,
+        fact_value=None,
+        value_candidates: list | None = None,
+        required_dimensions: dict | None = None,
+        context_dimensions: dict | None = None,
     ) -> str:
         artifact_id = _uid()
         with self._lock:
             self.conn.execute(
                 "INSERT INTO artifact "
-                "(id,execution_id,kind,name,value_preview,schema_json,unit,source_rows_json,source_columns_json,parent_artifacts_json,lineage_quality,numeric_values_json,metric_id,label,dimensions_json,formula) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "(id,execution_id,kind,name,value_preview,schema_json,unit,source_rows_json,source_columns_json,parent_artifacts_json,lineage_quality,numeric_values_json,metric_id,label,dimensions_json,formula,fact_id,fact_type,subject,predicate,fact_value_json,value_candidates_json,required_dimensions_json,context_dimensions_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (artifact_id, execution_id, kind, name, value_preview,
                  json.dumps(schema, ensure_ascii=False), unit,
                  json.dumps(source_rows, ensure_ascii=False),
@@ -573,7 +598,11 @@ class Store:
                  json.dumps(parent_artifacts or [], ensure_ascii=False), lineage_quality,
                  json.dumps(numeric_values or [], ensure_ascii=False),
                  metric_id, label, json.dumps(dimensions or {}, ensure_ascii=False),
-                 formula),
+                 formula, fact_id, fact_type, subject, predicate,
+                 json.dumps(fact_value, ensure_ascii=False),
+                 json.dumps(value_candidates or [], ensure_ascii=False),
+                 json.dumps(required_dimensions or {}, ensure_ascii=False),
+                 json.dumps(context_dimensions or {}, ensure_ascii=False)),
             )
             self.conn.commit()
         return artifact_id
@@ -584,17 +613,19 @@ class Store:
         numeric_evidence: list[dict] | None = None,
         metric_ids: list[str] | None = None,
         semantic_status: str = "unverified",
+        fact_evidence: list[dict] | None = None,
     ) -> str:
         claim_id = _uid()
         with self._lock:
             self.conn.execute(
-                "INSERT INTO claim (id,session_id,answer_event_id,text,kind,value_json,unit,status,numeric_evidence_json,metric_ids_json,semantic_status,metric_claims_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO claim (id,session_id,answer_event_id,text,kind,value_json,unit,status,numeric_evidence_json,metric_ids_json,semantic_status,metric_claims_json,fact_evidence_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (claim_id, session_id, answer_event_id, text, kind,
                  json.dumps(value, ensure_ascii=False), unit, status,
                  json.dumps(numeric_evidence or [], ensure_ascii=False),
                  json.dumps(metric_ids or [], ensure_ascii=False), semantic_status,
-                 json.dumps([], ensure_ascii=False)),
+                 json.dumps([], ensure_ascii=False),
+                 json.dumps(fact_evidence or [], ensure_ascii=False)),
             )
             self.conn.commit()
         return claim_id
@@ -636,10 +667,13 @@ class Store:
 
         def decode(row: sqlite3.Row) -> dict:
             item = dict(row)
-            for key in ("schema_json", "environment_json", "value_json", "numeric_evidence_json", "numeric_values_json", "metric_ids_json", "metric_claims_json", "dimensions_json", "source_rows_json", "source_columns_json", "parent_artifacts_json"):
+            for key in ("schema_json", "environment_json", "value_json", "fact_value_json", "numeric_evidence_json", "numeric_values_json", "value_candidates_json", "metric_ids_json", "metric_claims_json", "fact_evidence_json", "dimensions_json", "required_dimensions_json", "context_dimensions_json", "source_rows_json", "source_columns_json", "parent_artifacts_json"):
                 if key in item:
-                    list_fields = {"numeric_evidence_json", "numeric_values_json", "metric_ids_json", "metric_claims_json", "source_rows_json", "source_columns_json", "parent_artifacts_json"}
-                    item[key.removesuffix("_json")] = json.loads(item.pop(key) or ("[]" if key in list_fields else "{}"))
+                    list_fields = {"numeric_evidence_json", "numeric_values_json", "value_candidates_json", "metric_ids_json", "metric_claims_json", "fact_evidence_json", "source_rows_json", "source_columns_json", "parent_artifacts_json"}
+                    raw = item.pop(key)
+                    item[key.removesuffix("_json")] = json.loads(
+                        raw or ("[]" if key in list_fields else "{}")
+                    )
             return item
 
         return {

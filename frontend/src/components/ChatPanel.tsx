@@ -192,6 +192,36 @@ function TurnView({
                 </div>
               </div>
             )}
+            {turn.factEvidence.length > 0 && (
+              <div className="mt-3 border-t border-line pt-2 text-xs">
+                <p className="text-fg-muted">事实来源</p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {turn.factEvidence.map((item, index) => (
+                    <span
+                      key={`${item.fact_id ?? item.text}-${index}`}
+                      className={
+                        item.status === 'computed_exact'
+                          ? 'rounded-md border border-ok-line bg-ok-soft px-1.5 py-0.5 text-ok'
+                          : item.status === 'computed_coarse'
+                            ? 'rounded-md border border-line bg-info-soft px-1.5 py-0.5 text-info'
+                            : 'rounded-md border border-warn-line bg-warn-soft px-1.5 py-0.5 text-warn-strong'
+                      }
+                      title={item.label ?? item.fact_id ?? '事实证据'}
+                    >
+                      {item.text}{item.unit ? ` ${item.unit}` : ''} · {
+                        item.status === 'computed_exact'
+                          ? '计算且语义一致'
+                          : item.status === 'computed_coarse'
+                            ? '计算得到，语义待确认'
+                            : item.status === 'semantic_mismatch'
+                              ? '计算存在，但语义不一致'
+                              : '模型给出，需复核'
+                      }
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* ── 变量代入 ★ 本项目的核心主张 ──
                 结论里的数字由代码变量代入，而不是模型自己写。

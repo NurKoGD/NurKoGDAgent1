@@ -40,6 +40,7 @@ from backend.llm import FakeLLM, LLM, Reply, to_assistant_message, to_tool_messa
 from backend.provenance import (
     ProvenanceRecorder,
     annotate_answer_numbers,
+    annotate_answer_facts,
     parse_metric_claims,
     validate_metric_claims,
     _claim_semantic_status,
@@ -91,10 +92,9 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析助手。用户提供了一�
 5. 代码报错时，仔细阅读错误信息并修正代码后重试；不要用 inspect 或导入内部模块来查询接口。
 6. 得到足够信息后，直接用自然语言给出结论，不要再调用工具。结论中要包含具体数字。
 7. 需要画图时，使用 matplotlib 并调用 save_chart() 保存。
-8. 对最终结论中的关键数字，先用 publish_metric() 发布语义指标。必须使用以下英文参数名（不要使用中文关键字参数名）：
-   publish_metric(metric_id="...", label="...", value=..., unit="...", dimensions={{...}}, formula="...", source_columns=[...])
-   示例中的业务标签和维度值仍可用中文。
-9. 最终结论末尾必须附加机器可读的指标引用，格式为 HTML 注释：<!-- metric_claims: [{{"metric_id":"...","value":数值或文本,"unit":"...","dimensions":{{...}}}}] -->。注释不会展示给用户，但后端会严格校验引用。
+8. 先按当前 CSV 实际列名和内容识别分析对象，不要假设数据一定是销售场景。对最终结论中的关键事实（分类、日期、布尔值、排名和数值），用 publish_fact() 分别发布；旧场景也可用 publish_metric()。固定使用英文参数名（不要使用中文关键字参数名），旧接口示例的 metric_id="..." 仍然有效，业务值可中文：
+   publish_fact(fact_id="best_month", fact_type="category", subject="月份", predicate="销售额最高", value="九月", label="销售额最高月份", required_dimensions={{"指标":"销售额"}}, context_dimensions={{"排名":1}}, formula="按月份汇总后取最大值", source_columns=["月份","金额"])
+   数值支持结果也要单独发布为 numeric fact，并填写 unit。required_dimensions 是区分事实语义的必要条件；context_dimensions 只作背景，不要求答案逐字复述。
 """
 
 # 步数跑满时追加的最后一条指令。
@@ -198,9 +198,17 @@ def _answer_event(
     explicit_validation = validate_metric_claims(
         explicit_claims,
         ctx.provenance.artifacts if ctx.provenance else [],
+        answer=visible_answer,
+    )
+    fact_evidence = annotate_answer_facts(
+        visible_answer,
+        ctx.provenance.artifacts if ctx.provenance else [],
+        explicit_validation,
     )
     numeric_evidence = annotate_answer_numbers(
-        visible_answer, ctx.provenance.artifacts if ctx.provenance else []
+        visible_answer,
+        ctx.provenance.artifacts if ctx.provenance else [],
+        explicit_validation,
     )
     event = _make_event(
         AnswerEvent,
@@ -210,6 +218,7 @@ def _answer_event(
         recovery_limited=recovery_limited,
         evidence_artifact_ids=[a.id for a in (ctx.provenance.artifacts if ctx.provenance else [])],
         numeric_evidence=numeric_evidence,
+        fact_evidence=fact_evidence,
     )
     if ctx.provenance is not None:
         metric_ids = list(dict.fromkeys(
@@ -221,11 +230,12 @@ def _answer_event(
             )
         ))
         metric_ids.extend(
-            item["metric_id"] for item in explicit_validation
-            if item.get("metric_id") and item["metric_id"] not in metric_ids
+            item["fact_id"] for item in explicit_validation
+            if item.get("fact_id") and item["fact_id"] not in metric_ids
         )
         semantic_status = _merge_semantic_status(
             {item.get("status") for item in event.numeric_evidence}
+            | {item.get("status") for item in event.fact_evidence}
             | {item.get("status") for item in explicit_validation}
             | ({"model_stated"} if claim_parse_errors else set())
         )
@@ -238,6 +248,7 @@ def _answer_event(
             metric_ids=metric_ids,
             semantic_status=semantic_status,
             metric_claims=explicit_validation,
+            fact_evidence=event.fact_evidence,
         )
         for artifact_id in event.evidence_artifact_ids:
             ctx.provenance.add_claim_evidence(claim.id, artifact_id, "computed_from")
@@ -249,6 +260,7 @@ def _answer_event(
             "metric_ids": list(claim.metric_ids),
             "semantic_status": claim.semantic_status,
             "metric_claims": list(claim.metric_claims),
+            "fact_evidence": list(claim.fact_evidence),
             "evidence": list(event.evidence_artifact_ids),
         }]
     return event

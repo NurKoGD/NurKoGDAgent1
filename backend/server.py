@@ -47,7 +47,7 @@ from backend.llm_profiles import (  # noqa: E402
     SecretStoreUnavailable,
     secret_for_snapshot,
 )
-from backend.provenance import ProvenanceRecorder  # noqa: E402
+from backend.provenance import ProvenanceRecorder, parse_metric_claims  # noqa: E402
 from backend.sandbox import Sandbox  # noqa: E402
 from backend.store import Store  # noqa: E402
 from backend.tools import ToolContext  # noqa: E402
@@ -564,7 +564,23 @@ def _run_agent(
 @app.get("/api/sessions/{sid}/events")
 async def list_events(sid: str, after: int = 0):
     """一次性取历史事件（不走 SSE）。用于刷新页面后回填。"""
-    return get_store().list_events(sid, after_seq=after)
+    return [
+        _sanitize_visible_event(row)
+        for row in get_store().list_events(sid, after_seq=after)
+    ]
+
+
+def _sanitize_visible_event(row: dict) -> dict:
+    """Hide legacy machine-readable answer blocks without mutating stored events."""
+    if row.get("type") != "answer":
+        return row
+    payload = row.get("payload")
+    if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+        return row
+    visible_text, _, _ = parse_metric_claims(payload["text"])
+    if visible_text == payload["text"]:
+        return row
+    return {**row, "payload": {**payload, "text": visible_text}}
 
 
 @app.get("/api/sessions/{sid}/provenance")
@@ -601,6 +617,7 @@ async def stream(sid: str, request: Request, after: int = 0):
                 return
 
             for row in store.list_events(sid, after_seq=last):
+                row = _sanitize_visible_event(row)
                 last = row["seq"]
                 yield (
                     f"id: {last}\n"

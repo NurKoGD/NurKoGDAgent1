@@ -106,15 +106,17 @@ def test_publish_metric_accepts_chinese_model_keyword_aliases(sb):
 
     assert obs.ok, obs.result
     publication = sb.consume_metric_publications()[0]
-    assert publication == {
-        "metric_id": "sales_september",
-        "label": "九月销售额",
-        "value": 100,
-        "unit": "元",
-        "dimensions": {"月份": "九月"},
-        "formula": "sum(金额)",
-        "source_columns": ["月份", "金额"],
-    }
+    assert publication["metric_id"] == "sales_september"
+    assert publication["fact_id"] == "sales_september"
+    assert publication["fact_type"] == "numeric"
+    assert publication["label"] == "九月销售额"
+    assert publication["value"] == 100
+    assert publication["unit"] == "元"
+    assert publication["dimensions"] == {"月份": "九月"}
+    assert publication["required_dimensions"] == {"月份": "九月"}
+    assert publication["context_dimensions"] == {}
+    assert publication["formula"] == "sum(金额)"
+    assert publication["source_columns"] == ["月份", "金额"]
 
 
 def test_publish_metric_rejects_unknown_keyword_aliases(sb):
@@ -123,6 +125,24 @@ def test_publish_metric_rejects_unknown_keyword_aliases(sb):
     assert obs.ok is False
     assert "业务名称" in obs.result
     assert "metric_id" in obs.result
+
+
+def test_publish_fact_accepts_category_value_and_separates_required_context_dimensions(sb):
+    obs = sb.run(
+        "publish_fact("
+        "fact_id='largest_department', fact_type='category', "
+        "subject='部门', predicate='员工数量最多', value='研发部', "
+        "required_dimensions={'统计对象': '员工'}, context_dimensions={'排名': 1}, "
+        "formula='按部门统计员工数后取最大值', source_columns=['部门', '员工编号'])"
+    )
+
+    assert obs.ok, obs.result
+    fact = sb.consume_metric_publications()[0]
+    assert fact["metric_id"] == "largest_department"
+    assert fact["fact_type"] == "category"
+    assert fact["value"] == "研发部"
+    assert fact["required_dimensions"] == {"统计对象": "员工"}
+    assert fact["context_dimensions"] == {"排名": 1}
 
 
 def test_blocked_import_explains_preloaded_analysis_names(sb):

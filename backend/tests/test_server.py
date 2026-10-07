@@ -112,6 +112,33 @@ def test_events_endpoint_empty_initially(client):
     assert client.get(f"/api/sessions/{sid}/events").json() == []
 
 
+def test_legacy_answer_protocol_is_hidden_from_event_replay_without_rewriting_store(client):
+    from backend.events import AnswerEvent
+
+    did = _upload(client)
+    sid = client.post(
+        "/api/sessions", json={"dataset_id": did, "title": "t"}
+    ).json()["session_id"]
+    old_text = (
+        "西区占比最高，为33.54%。\n\n"
+        "metric_claims:\n"
+        "- fact_id: share_west, value: 33.54"
+    )
+    store = server.get_store()
+    store.record_event(AnswerEvent(seq=1, session_id=sid, text=old_text))
+
+    replay = client.get(f"/api/sessions/{sid}/events").json()
+
+    assert replay[0]["payload"]["text"] == "西区占比最高，为33.54%。"
+    assert "metric_claims" in store.list_events(sid)[0]["payload"]["text"]
+
+    stream = client.get(f"/api/sessions/{sid}/stream?after=0")
+    assert stream.status_code == 200
+    assert "西区占比最高，为33.54%。" in stream.text
+    assert "metric_claims" not in stream.text
+    assert "metric_claims" in store.list_events(sid)[0]["payload"]["text"]
+
+
 def test_provenance_endpoint_is_separate_from_event_log(client):
     did = _upload(client)
     sid = client.post("/api/sessions", json={"dataset_id": did, "title": "t"}).json()["session_id"]

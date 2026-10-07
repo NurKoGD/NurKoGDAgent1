@@ -22,7 +22,7 @@ from backend.events import (
 from backend.store import Store
 from backend.llm import FakeLLM, Reply, ToolCall
 from backend.sandbox import Sandbox
-from backend.tools import ToolContext
+from backend.tools import RunPythonTool, ToolContext
 
 
 @pytest.fixture
@@ -440,9 +440,11 @@ def test_system_prompt_explains_structured_evidence():
     assert "实际计算" in prompt
     assert "具体数字" in prompt
     assert "publish_metric" in prompt
+    assert "publish_fact" in prompt
     assert "metric_id=\"...\"" in prompt
     assert "不要使用中文关键字参数名" in prompt
-    assert "metric_claims" in prompt
+    assert "metric_claims" not in prompt
+    assert "metric_claims" not in RunPythonTool.description
     assert "{{变量名}}" not in prompt
 
 

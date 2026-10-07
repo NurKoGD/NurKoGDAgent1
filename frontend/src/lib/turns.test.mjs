@@ -6,7 +6,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerStatus, deriveTurns, emptyTurn } from './turns.ts'
+import { answerStatus, deriveTurns, emptyTurn, semanticStatusLabel } from './turns.ts'
 
 const answerEvent = (extra) => ({
   seq: 1,
@@ -45,6 +45,25 @@ test('answer 事件上的数字级证据映射到轮次', () => {
   ])
 })
 
+test('answer 事件上的非数字事实证据映射到轮次', () => {
+  const factEvidence = [
+    {
+      text: 'R&D',
+      status: 'computed_exact',
+      artifact_ids: ['artifact_department'],
+      fact_id: 'largest_department',
+      fact_type: 'category',
+      label: 'Department with most employees',
+    },
+  ]
+  const turns = deriveTurns([
+    { seq: 1, type: 'question', text: 'Which department has the most employees?' },
+    answerEvent({ fact_evidence: factEvidence }),
+  ])
+
+  assert.deepEqual(turns[0].factEvidence, factEvidence)
+})
+
 test('老数据没有这些字段时退化成空，不崩', () => {
   const turns = deriveTurns([
     { seq: 1, type: 'question', text: 'q' },
@@ -54,6 +73,7 @@ test('老数据没有这些字段时退化成空，不崩', () => {
   assert.deepEqual(turns[0].bareNumbers, [])
   assert.deepEqual(turns[0].placeholderErrors, [])
   assert.equal(turns[0].recoveryLimited, false)
+  assert.deepEqual(turns[0].factEvidence, [])
 })
 
 test('连续工具错误提前收尾字段映射到轮次', () => {
@@ -94,6 +114,10 @@ test('★ 老数据：没有代入字段但 unverified 非空 → legacy，琥�
 
 test('老数据且 unverified 为空 → none（不显示任何状态条）', () => {
   assert.equal(answerStatus({ ...emptyTurn('q'), verifiedCount: 32 }), 'none')
+})
+
+test('语义聚合状态展示“部分语义已确认”', () => {
+  assert.equal(semanticStatusLabel('computed_partial'), '部分语义已确认')
 })
 
 test('什么都没有 → none', () => {

@@ -200,12 +200,21 @@ export interface ProvenanceData {
     dimensions?: Record<string, unknown>
     formula?: string | null
     source_columns?: string[]
+    fact_id?: string | null
+    fact_type?: string | null
+    subject?: string | null
+    predicate?: string | null
+    fact_value?: unknown
+    required_dimensions?: Record<string, unknown>
+    context_dimensions?: Record<string, unknown>
     [key: string]: unknown
   }>
   claims: Array<Record<string, unknown> & {
     metric_ids?: string[]
     semantic_status?: string
     metric_claims?: Array<Record<string, unknown>>
+    fact_evidence?: Array<Record<string, unknown>>
+    numeric_evidence?: Array<Record<string, unknown>>
   }>
   claim_evidence: Array<Record<string, unknown>>
 }

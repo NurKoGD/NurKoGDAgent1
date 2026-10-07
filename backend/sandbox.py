@@ -50,6 +50,18 @@ import pandas as pd  # noqa: E402
 # 单个工具返回值的字符上限。注意：省略提示也要算在长度内。
 MAX_OUTPUT_CHARS = 3000
 
+
+def _infer_fact_type(value) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float, np.number)):
+        return "numeric"
+    if isinstance(value, str):
+        return "text"
+    if hasattr(value, "isoformat"):
+        return "date"
+    return "text"
+
 ALLOWED_IMPORTS = {"pandas", "numpy", "matplotlib", "datetime", "json", "math", "re"}
 
 # 从内置函数里剔除的危险项
@@ -148,6 +160,7 @@ class Sandbox:
             "df": df,          # 两个名字都提供，模型爱用哪个都行
             "save_chart": self.save_chart,            # ← 出图入口
             "publish_metric": self.publish_metric,
+            "publish_fact": self.publish_fact,
         }
 
     # ── 出图：唯一被认可的文件写入路径 ──────────────────────
@@ -172,12 +185,14 @@ class Sandbox:
         dimensions: dict | None = None,
         formula: str | None = None,
         source_columns: list[str] | None = None,
+        required_dimensions: dict | None = None,
+        context_dimensions: dict | None = None,
         *,
         name: str | None = None,
         business_label: str | None = None,
         **aliases,
     ) -> str:
-        """Publish a semantic result produced by the current code execution."""
+        """Publish a metric using the legacy API, normalized to a generic fact."""
         alias_map = {
             "指标名称": "metric_id",
             "指标ID": "metric_id",
@@ -185,6 +200,8 @@ class Sandbox:
             "数值": "value",
             "单位": "unit",
             "维度": "dimensions",
+            "必要维度": "required_dimensions",
+            "上下文维度": "context_dimensions",
             "公式": "formula",
             "来源列": "source_columns",
         }
@@ -194,6 +211,8 @@ class Sandbox:
             "value": value,
             "unit": unit,
             "dimensions": dimensions,
+            "required_dimensions": required_dimensions,
+            "context_dimensions": context_dimensions,
             "formula": formula,
             "source_columns": source_columns,
         }
@@ -209,30 +228,103 @@ class Sandbox:
             if values[canonical] is None:
                 values[canonical] = value_from_alias
 
-        # 兼容模型偶发使用的英文别名；内部始终统一保存正式字段。
         metric_id = values["metric_id"]
         label = values["label"] or metric_id
-        value = values["value"]
-        unit = values["unit"]
-        dimensions = values["dimensions"]
-        formula = values["formula"]
-        source_columns = values["source_columns"]
-        if not isinstance(metric_id, str) or not metric_id.strip():
-            raise ValueError("metric_id must be a non-empty string")
+        legacy_dimensions = values["dimensions"] or {}
+        required = values["required_dimensions"] or legacy_dimensions
+        context = values["context_dimensions"] or {}
+        return self._record_fact(
+            fact_id=metric_id,
+            fact_type=_infer_fact_type(values["value"]),
+            subject=label,
+            predicate=None,
+            value=values["value"],
+            label=label,
+            unit=values["unit"],
+            required_dimensions=required,
+            context_dimensions=context,
+            formula=values["formula"],
+            source_columns=values["source_columns"],
+            legacy_dimensions=legacy_dimensions,
+        )
+
+    def publish_fact(
+        self,
+        fact_id: str,
+        fact_type: str,
+        subject: str,
+        predicate: str,
+        value,
+        *,
+        label: str | None = None,
+        unit: str | None = None,
+        required_dimensions: dict | None = None,
+        context_dimensions: dict | None = None,
+        formula: str | None = None,
+        source_columns: list[str] | None = None,
+    ) -> str:
+        """Publish a typed fact of any JSON-scalar value."""
+        supported_types = {"numeric", "category", "date", "boolean", "ranking", "text"}
+        if fact_type not in supported_types:
+            raise ValueError(f"fact_type must be one of {sorted(supported_types)}")
+        inferred_label = label or " ".join(part for part in (subject, predicate) if part)
+        return self._record_fact(
+            fact_id=fact_id,
+            fact_type=fact_type,
+            subject=subject,
+            predicate=predicate,
+            value=value,
+            label=inferred_label,
+            unit=unit,
+            required_dimensions=required_dimensions or {},
+            context_dimensions=context_dimensions or {},
+            formula=formula,
+            source_columns=source_columns,
+        )
+
+    def _record_fact(
+        self,
+        *,
+        fact_id,
+        fact_type,
+        subject,
+        predicate,
+        value,
+        label,
+        unit,
+        required_dimensions,
+        context_dimensions,
+        formula,
+        source_columns,
+        legacy_dimensions=None,
+    ) -> str:
+        if not isinstance(fact_id, str) or not fact_id.strip():
+            raise ValueError("fact_id/metric_id must be a non-empty string")
         if not isinstance(label, str) or not label.strip():
             raise ValueError("label must be a non-empty string")
+        if not isinstance(required_dimensions, dict) or not isinstance(context_dimensions, dict):
+            raise TypeError("required_dimensions and context_dimensions must be dictionaries")
+        dimensions = dict(legacy_dimensions or {})
+        dimensions.update(required_dimensions)
+        dimensions.update(context_dimensions)
         self._metric_publications.append(
             {
-                "metric_id": metric_id,
+                "metric_id": fact_id,
+                "fact_id": fact_id,
+                "fact_type": fact_type,
+                "subject": subject,
+                "predicate": predicate,
                 "label": label,
                 "value": value,
                 "unit": unit,
-                "dimensions": dimensions or {},
+                "dimensions": dimensions,
+                "required_dimensions": required_dimensions,
+                "context_dimensions": context_dimensions,
                 "formula": formula,
                 "source_columns": source_columns or [],
             }
         )
-        return metric_id
+        return fact_id
 
     def consume_metric_publications(self) -> list[dict]:
         publications = list(self._metric_publications)
