@@ -74,6 +74,8 @@ export interface Turn {
   placeholderErrors: string[]
   /** 模型自己直接写出来的阿拉伯数字 */
   bareNumbers: string[]
+  /** 本轮按生成顺序去重后的图表 ID */
+  chartIds: string[]
   claims: Array<Record<string, unknown>>
   evidenceArtifactIds: string[]
   numericEvidence: Array<{ text: string; status: 'computed' | 'computed_exact' | 'computed_coarse' | 'semantic_mismatch' | 'model_stated' | 'unverified'; artifact_ids: string[]; metric_id?: string; metric_ids?: string[] }>
@@ -93,6 +95,7 @@ export function emptyTurn(question: string, pending = false): Turn {
     substitutedCount: 0,
     placeholderErrors: [],
     bareNumbers: [],
+    chartIds: [],
     claims: [],
     evidenceArtifactIds: [],
     numericEvidence: [],
@@ -143,6 +146,9 @@ export function deriveTurns(events: AgentEvent[]): Turn[] {
       cur.numericEvidence = e.numeric_evidence ?? []
       cur.factEvidence = e.fact_evidence ?? []
     } else {
+      if (typeof e.chart_id === 'string' && !cur.chartIds.includes(e.chart_id)) {
+        cur.chartIds.push(e.chart_id)
+      }
       cur.steps.push(e)
     }
   }

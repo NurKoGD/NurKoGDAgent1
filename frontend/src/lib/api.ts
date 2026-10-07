@@ -184,6 +184,35 @@ export const streamUrl = (sid: string, after = 0) =>
 
 export const chartUrl = (id: string) => `/api/charts/${id}`
 
+export interface ChartSeries {
+  name: string
+  data: Array<number | [number, number]>
+}
+
+export interface ChartSpec {
+  schema_version: 1
+  chart_type: 'bar' | 'line' | 'scatter' | 'pie'
+  title: string
+  categories: Array<string | number | null>
+  series: ChartSeries[]
+  unit?: string | null
+  x_axis?: { name?: string; type?: 'category' | 'value' | 'time' | 'log'; unit?: string }
+  y_axis?: { name?: string; type?: 'category' | 'value' | 'time' | 'log'; unit?: string }
+}
+
+export interface ChartSpecResponse {
+  chart_id: string
+  render_mode: 'interactive'
+  spec: ChartSpec
+  image_url: string
+}
+
+export const chartSpecUrl = (id: string) => `/api/charts/${id}/spec`
+
+export function getChartSpec(id: string) {
+  return fetch(chartSpecUrl(id)).then((r) => check<ChartSpecResponse>(r))
+}
+
 export interface ProvenanceData {
   dataset_snapshots: Array<Record<string, unknown>>
   executions: Array<Record<string, unknown>>

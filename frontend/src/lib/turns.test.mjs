@@ -64,6 +64,27 @@ test('answer 事件上的非数字事实证据映射到轮次', () => {
   assert.deepEqual(turns[0].factEvidence, factEvidence)
 })
 
+test('本轮按事件顺序收集并去重图表 ID', () => {
+  const turns = deriveTurns([
+    { seq: 1, type: 'question', text: '画图' },
+    { seq: 2, type: 'observation', chart_id: 'chart-a' },
+    { seq: 3, type: 'observation', chart_id: 'chart-a' },
+    { seq: 4, type: 'observation', chart_id: 'chart-b' },
+    { seq: 5, type: 'answer', text: '完成' },
+  ])
+
+  assert.deepEqual(turns[0].chartIds, ['chart-a', 'chart-b'])
+})
+
+test('旧事件没有 chart_id 时图表 ID 为空', () => {
+  const turns = deriveTurns([
+    { seq: 1, type: 'question', text: '回答' },
+    { seq: 2, type: 'answer', text: '完成' },
+  ])
+
+  assert.deepEqual(turns[0].chartIds, [])
+})
+
 test('老数据没有这些字段时退化成空，不崩', () => {
   const turns = deriveTurns([
     { seq: 1, type: 'question', text: 'q' },

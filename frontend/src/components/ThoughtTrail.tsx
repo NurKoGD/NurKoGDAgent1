@@ -116,17 +116,10 @@ function Step({ ev, last }: { ev: AgentEvent; last: boolean }) {
                 href={chartUrl(ev.chart_id)}
                 target="_blank"
                 rel="noreferrer"
-                className="group mt-2 inline-block"
-                title="点击查看原图"
+                className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs text-fg-muted transition hover:border-line-hover hover:bg-surface-sunken hover:text-fg"
+                title="点击查看 PNG 原图"
               >
-                <img
-                  src={chartUrl(ev.chart_id)}
-                  alt="分析图表"
-                  className="max-w-sm rounded-lg border border-line bg-paper p-1.5 transition group-hover:border-line-hover group-hover:shadow-sm"
-                />
-                <span className="mt-1 block text-xs text-fg-muted group-hover:text-fg">
-                  点击查看原图 ↗
-                </span>
+                已生成图表 · 查看 PNG 原图 ↗
               </a>
             )}
           </>

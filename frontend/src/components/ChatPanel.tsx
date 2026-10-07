@@ -16,6 +16,7 @@ import { answerStatus } from '../lib/turns'
 import Markdown from './Markdown'
 import ThoughtTrail from './ThoughtTrail'
 import ProvenancePanel from './ProvenancePanel'
+import ChartResultCard from './ChartResultCard'
 
 const EXAMPLES = [
   '这份数据有多少行多少列？',
@@ -145,6 +146,7 @@ function TurnView({
             <div className="text-sm text-fg">
               <Markdown>{turn.answer}</Markdown>
             </div>
+            {turn.chartIds.length > 0 && <ChartResultCard chartIds={turn.chartIds} />}
             {turn.evidenceArtifactIds.length > 0 && (
               <button onClick={onEvidence} className="mt-3 inline-flex items-center gap-1.5 border-t border-line pt-2 text-xs text-info hover:underline">
                 查看计算证据
