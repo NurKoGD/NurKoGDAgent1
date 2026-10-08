@@ -64,6 +64,17 @@ test('answer 事件上的非数字事实证据映射到轮次', () => {
   assert.deepEqual(turns[0].factEvidence, factEvidence)
 })
 
+test('answer 事件上的 claim ID 映射到对应轮次', () => {
+  const turns = deriveTurns([
+    { seq: 1, type: 'question', text: '第一轮' },
+    answerEvent({ claims: [{ id: 'claim-a' }] }),
+    { seq: 3, type: 'question', text: '第二轮' },
+    answerEvent({ claims: [{ id: 'claim-b' }, { id: 42 }, { text: '无 ID' }] }),
+  ])
+
+  assert.deepEqual(turns.map((turn) => turn.claimIds), [['claim-a'], ['claim-b']])
+})
+
 test('本轮按事件顺序收集并去重图表 ID', () => {
   const turns = deriveTurns([
     { seq: 1, type: 'question', text: '画图' },

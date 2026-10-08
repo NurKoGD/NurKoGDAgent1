@@ -6,6 +6,8 @@ import re
 from numbers import Integral, Real
 from typing import Any
 
+from backend.chart_intent import detect_chart_intent
+
 
 SUPPORTED_CHART_TYPES = {"bar", "line", "scatter", "pie"}
 MAX_CATEGORIES = 5000
@@ -14,20 +16,9 @@ MAX_POINTS = 60_000
 
 # 这是“是否允许生成图表”的最小确定性闸门。
 # 不能只依赖模型理解提示词，否则普通问题也可能被模型自行扩展成绘图任务。
-_CHART_INTENT_PATTERNS = (
-    re.compile(r"(画|绘|作|制|生成|展示|显示|做|给我).{0,16}(图|可视化)"),
-    re.compile(r"可视化"),
-    re.compile(r"(柱状图|条形图|折线图|饼图|散点图|直方图|趋势图)"),
-    re.compile(r"\b(plot|chart|visualize|visualization)\b"),
-)
-
-
 def question_requests_chart(question: str) -> bool:
-    """Return whether the user explicitly asks for a chart or visualization."""
-    if not isinstance(question, str):
-        return False
-    normalized = question.strip().lower()
-    return any(pattern.search(normalized) for pattern in _CHART_INTENT_PATTERNS)
+    """Compatibility wrapper for the structured chart-intent parser."""
+    return detect_chart_intent(question).allows_generation
 
 
 def _plain_value(value: Any, *, numeric: bool = False) -> Any:
@@ -90,7 +81,10 @@ def normalize_chart_spec(
     point_count = 0
     for item in series:
         if not isinstance(item, dict):
-            raise ValueError("图表系列必须是对象")
+            raise ValueError(
+                "图表系列必须是对象，例如 "
+                "series=[{'name': '销售额', 'data': [10, 20]}]"
+            )
         name = item.get("name")
         data = item.get("data")
         if not isinstance(name, str) or not name.strip():
@@ -117,7 +111,12 @@ def normalize_chart_spec(
         if value is None:
             value = {}
         if not isinstance(value, dict):
-            raise ValueError("坐标轴配置必须是对象")
+            example = (
+                "x_axis={'name': '月份'}"
+                if default_type == "category"
+                else "y_axis={'name': '销售额', 'unit': '元'}"
+            )
+            raise ValueError(f"坐标轴配置必须是对象，例如 {example}")
         axis_type = value.get("type", default_type)
         if axis_type not in {"category", "value", "time", "log"}:
             raise ValueError(f"不支持的坐标轴类型：{axis_type}")

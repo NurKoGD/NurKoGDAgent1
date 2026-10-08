@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from backend.agent import RunContext, build_system_prompt, run_analysis
+from backend.chart_intent import detect_chart_intent
 from backend.events import (
     AnswerEvent,
     ObservationEvent,
@@ -87,6 +88,38 @@ def test_plain_question_blocks_model_requested_chart(ctx):
     assert list(ctx.tool_ctx.sandbox.chart_dir.glob("*.png")) == []
 
 
+def test_ambiguous_chart_request_returns_clarification_without_tool_calls(ctx):
+    llm = FakeLLM([])
+    events = list(run_analysis("展示销售情况", llm, ctx))
+
+    answers = [event for event in events if isinstance(event, AnswerEvent)]
+    assert len(answers) == 1
+    assert "是否希望生成图表" in answers[0].text
+    assert llm.calls == []
+
+
+def test_existing_chart_analysis_does_not_create_new_chart(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={"code": (
+                "publish_chart(chart_type='bar', title='销售额', "
+                "categories=['甲','乙'], "
+                "series=[{'name':'销售额','data':[10,20]}])"
+            )},
+        )]),
+        Reply(content="图表中乙最高。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("图表中哪个月份最高", llm, ctx))
+    observation = next(event for event in events if isinstance(event, ObservationEvent))
+
+    assert observation.ok is True
+    assert observation.chart_id is None
+    assert "分析已有图表" in observation.result
+
+
 def test_explicit_chart_question_allows_model_requested_chart(ctx):
     llm = FakeLLM([
         Reply(content=None, tool_calls=[ToolCall(
@@ -112,6 +145,60 @@ def test_explicit_chart_question_allows_model_requested_chart(ctx):
     assert observation.ok is True
     assert observation.chart_id is not None
     assert list(ctx.tool_ctx.sandbox.chart_dir.glob("*.png"))
+
+
+def test_donut_follow_up_allows_pie_chart_generation(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={
+                "code": (
+                    "publish_chart(chart_type='pie', title='门店销售占比', "
+                    "categories=['西区','东区','北区'], "
+                    "series=[{'name':'销售额','data':[10,20,30]}])"
+                ),
+            },
+        )]),
+        Reply(content="已生成环形图。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("那你用环形图给我展示吧", llm, ctx))
+    observation = next(event for event in events if isinstance(event, ObservationEvent))
+
+    assert observation.ok is True
+    assert observation.chart_id is not None
+    assert "未明确要求绘图" not in observation.result
+
+
+def test_explicit_chart_type_is_included_in_turn_prompt(ctx):
+    intent = detect_chart_intent("各个月份商品销售的饼状图")
+    prompt = build_system_prompt(ctx.tool_ctx.df, intent)
+
+    assert "指定类型为 pie" in prompt
+    assert "必须使用 pie" in prompt
+
+
+def test_agent_rejects_chart_type_different_from_user_request(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={"code": (
+                "publish_chart(chart_type='line', title='销售额', "
+                "categories=['甲','乙'], "
+                "series=[{'name':'销售额','data':[10,20]}])"
+            )},
+        )]),
+        Reply(content="已按要求处理。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("各个月份商品销售的饼状图", llm, ctx))
+    observation = next(event for event in events if isinstance(event, ObservationEvent))
+
+    assert observation.ok is False
+    assert "用户明确要求的是 pie" in observation.result
+    assert "当前提交的是 line" in observation.result
 
 
 def test_assistant_and_tool_messages_are_paired(ctx):
@@ -500,6 +587,27 @@ def test_system_prompt_explains_structured_evidence():
     assert "metric_claims" not in prompt
     assert "metric_claims" not in RunPythonTool.description
     assert "{{变量名}}" not in prompt
+
+
+def test_run_python_description_documents_chart_contract():
+    """工具说明要把 publish_chart 的结构契约写清楚，减少无效重试。"""
+    description = next(
+        schema["function"]["description"]
+        for schema in __import__("backend.tools", fromlist=["TOOL_SCHEMAS"]).TOOL_SCHEMAS
+        if schema["function"]["name"] == "run_python"
+    )
+
+    assert "series=[{'name': '销售额', 'data': [10, 20]}]" in description
+    assert "x_axis={'name': '月份'}" in description
+    assert "y_axis={'name': '销售额', 'unit': '元'}" in description
+
+
+def test_system_prompt_prioritizes_core_facts_before_optional_chart(ctx):
+    """图表失败不能挤掉核心事实发布，提示要引导模型分步完成。"""
+    prompt = build_system_prompt(ctx.tool_ctx.df)
+
+    assert "先完成核心事实" in prompt
+    assert "图表放在最后" in prompt
 
 
 def test_force_answer_prompt_does_not_require_placeholders():

@@ -37,7 +37,9 @@ def extract_schema(df: pd.DataFrame) -> dict:
         "dtypes": {str(c): str(df[c].dtype) for c in df.columns},
         "row_count": int(len(df)),
         "missing": {str(c): int(df[c].isna().sum()) for c in df.columns},
-        "head": df.head(5).to_dict(orient="records"),
+        # 预览弹窗内部有独立滚动区，保留最多 50 行让用户能浏览更多真实数据；
+        # 完整 DataFrame 仍只保存在服务端，Agent 分析使用完整数据。
+        "head": df.head(50).to_dict(orient="records"),
         # ↑ orient="records" 让它变成 [{列名: 值}, ...]，
         #   直接就能 json 序列化给前端用
     }

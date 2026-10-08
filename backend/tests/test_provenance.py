@@ -56,6 +56,46 @@ def test_failed_execution_is_recorded_without_creating_fake_artifact(tmp_path):
     assert recorder.artifacts == []
 
 
+def test_failed_chart_retry_does_not_remove_prior_semantic_fact(tmp_path):
+    """图表重试失败时，之前成功发布的核心事实仍可精确溯源。"""
+    df = pd.DataFrame({"月份": ["九月"], "金额": [100]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+
+    published = RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='best_month', fact_type='category', "
+                "subject='月份', predicate='销售额最高', value='九月', "
+                "label='销售额最高月份', required_dimensions={'指标':'销售额'}, "
+                "source_columns=['月份','金额'])"
+            )
+        },
+        ctx,
+    )
+    failed_chart = RunPythonTool().run(
+        {
+            "code": (
+                "publish_chart(chart_type='bar', title='金额', "
+                "categories=['九月'], series=[100])"
+            )
+        },
+        ctx,
+    )
+
+    assert published.ok is True
+    assert failed_chart.ok is False
+    assert recorder.executions[-1].status == "failed"
+    assert len(recorder.artifacts) == 1
+
+    evidence = provenance.annotate_answer_facts(
+        "按销售额统计，九月销售额最高。",
+        recorder.artifacts,
+    )
+    assert evidence[0]["fact_id"] == "best_month"
+    assert evidence[0]["status"] == "computed_exact"
+
+
 def test_without_recorder_tool_contract_stays_unchanged(tmp_path):
     df = pd.DataFrame({"金额": [10]})
     ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path))
@@ -105,6 +145,83 @@ def test_numbers_are_classified_individually_as_computed_or_model_stated(tmp_pat
     assert evidence[1]["artifact_ids"]
     assert evidence[2]["status"] == "model_stated"
     assert evidence[2]["artifact_ids"] == []
+
+
+def test_unstructured_artifact_hides_small_intermediate_numbers_but_keeps_business_values(tmp_path):
+    df = pd.DataFrame({"门店": ["西区", "东区"], "金额": [233014, 231987]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run(
+        {
+            "code": (
+                "print('5 28 233014 231987 33.54%')"
+            )
+        },
+        ctx,
+    )
+
+    evidence = annotate_answer_numbers(
+        "中间值为5、28；西区销售额为233014元，东区销售额为231987元，占比33.54%。",
+        recorder.artifacts,
+    )
+
+    assert [item["text"] for item in evidence] == ["233014", "231987", "33.54%"]
+    assert all(item["status"] in {"computed", "computed_coarse"} for item in evidence)
+    assert all(item["status"] != "computed_exact" for item in evidence)
+
+
+def test_unstructured_artifact_does_not_become_exact_when_number_matches(tmp_path):
+    df = pd.DataFrame({"金额": [100]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run({"code": "print(100)"}, ctx)
+
+    evidence = annotate_answer_numbers("成本为100元。", recorder.artifacts)
+
+    assert evidence[0]["artifact_ids"]
+    assert evidence[0]["status"] in {"computed", "computed_coarse"}
+    assert evidence[0]["status"] != "computed_exact"
+
+
+def test_unstructured_artifact_hides_uncontextualized_small_numbers(tmp_path):
+    df = pd.DataFrame({"金额": [5, 28, 30000]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run({"code": "print('5 28 30000')"}, ctx)
+
+    evidence = annotate_answer_numbers(
+        "中间索引5、28是临时值，业务结果为30000元。",
+        recorder.artifacts,
+    )
+
+    assert [item["text"] for item in evidence] == ["30000"]
+
+
+def test_structured_fact_still_gets_exact_numeric_evidence(tmp_path):
+    df = pd.DataFrame({"门店": ["西区"], "金额": [100]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    observation = RunPythonTool().run(
+        {
+            "code": (
+                "publish_fact(fact_id='sale_west', fact_type='numeric', "
+                "subject='销售额', predicate='门店销售额', value=100, unit='元', "
+                "label='西区销售额', "
+                "required_dimensions={'门店':'西区','指标':'销售额'}, "
+                "source_columns=['门店','金额'])"
+            )
+        },
+        ctx,
+    )
+    assert observation.ok, observation.result
+
+    evidence = annotate_answer_numbers(
+        "西区销售额为100元。",
+        recorder.artifacts,
+    )
+
+    assert evidence[0]["status"] == "computed_exact"
+    assert evidence[0]["metric_id"] == "sale_west"
 
 
 def test_number_extraction_ignores_markdown_code_blocks(tmp_path):

@@ -298,7 +298,7 @@ export default function App() {
           ) : (
             <Uploader onLoaded={handleLoaded} />
           )}
-          {dataset && <DataPreview schema={dataset.schema} />}
+          {dataset && <DataPreview name={dataset.name} schema={dataset.schema} />}
         </div>
       </main>
       {/* 左下角悬浮设置入口。放在最外层，不随主区域滚动。

@@ -33,6 +33,18 @@ def test_extract_schema(csv_path):
     assert len(schema["head"]) == 3
 
 
+def test_extract_schema_keeps_a_scrollable_preview_sample_of_up_to_50_rows(tmp_path):
+    path = tmp_path / "large.csv"
+    pd.DataFrame({"a": range(60), "b": [f"row-{i}" for i in range(60)]}).to_csv(path, index=False)
+
+    schema = extract_schema(load_dataframe(path))
+
+    assert schema["row_count"] == 60
+    assert len(schema["head"]) == 50
+    assert schema["head"][0]["a"] == 0
+    assert schema["head"][-1]["a"] == 49
+
+
 def test_save_upload_writes_file(tmp_path):
     path = save_upload(b"a,b\n1,2\n", "my data.csv", str(tmp_path))
     assert path.exists()

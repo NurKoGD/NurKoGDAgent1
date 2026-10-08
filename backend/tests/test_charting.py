@@ -71,6 +71,13 @@ def test_normalize_chart_spec_supports_axes_and_scatter_values():
         ("把各门店销售额画成柱状图", True),
         ("请展示销售额图表", True),
         ("请可视化销售趋势", True),
+        ("各个月份商品销售的饼状图", True),
+        ("各个月份商品销售的饼形图", True),
+        ("那你用环形图给我展示吧", True),
+        ("请用圆环图展示门店占比", True),
+        ("展示销售情况", False),
+        ("图表中哪个月份最高", False),
+        ("请生成销售情况图表", True),
         ("图表中哪个类别最高？", False),
     ],
 )

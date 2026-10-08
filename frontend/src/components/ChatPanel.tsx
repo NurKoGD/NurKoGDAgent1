@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAnalysis, type Turn } from '../hooks/useAnalysis'
 import { answerStatus } from '../lib/turns'
+import { evidenceDisplayStatus } from '../lib/provenance'
 import Markdown from './Markdown'
 import ThoughtTrail from './ThoughtTrail'
 import ProvenancePanel from './ProvenancePanel'
@@ -157,39 +158,40 @@ function TurnView({
                 <p className="text-fg-muted">数字来源</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {turn.numericEvidence.map((item, index) => (
+                    (() => {
+                      const displayStatus = evidenceDisplayStatus(item.status)
+                      return (
                     <span
                       key={`${item.text}-${index}`}
                       className={
-                        item.status === 'computed' || item.status === 'computed_exact'
+                        displayStatus === 'computed_exact'
                           ? 'rounded-md border border-ok-line bg-ok-soft px-1.5 py-0.5 text-ok'
-                          : item.status === 'computed_coarse'
+                          : displayStatus === 'computed_coarse'
                             ? 'rounded-md border border-line bg-info-soft px-1.5 py-0.5 text-info'
                             : 'rounded-md border border-warn-line bg-warn-soft px-1.5 py-0.5 text-warn-strong'
                       }
                       title={
-                        item.status === 'computed_exact'
+                        displayStatus === 'computed_exact'
                           ? '数字与已发布指标的业务标签或维度一致'
-                          : item.status === 'computed_coarse'
+                          : displayStatus === 'computed_coarse'
                             ? '数字与代码计算产物匹配，但缺少明确的业务语义对齐'
-                            : item.status === 'computed'
-                              ? '存在代码执行产物与该数字匹配'
-                              : item.status === 'semantic_mismatch'
+                            : displayStatus === 'semantic_mismatch'
                                 ? '数字有计算产物，但业务语义与结论中的描述不一致'
                                 : '没有找到对应的代码计算产物，需复核'
                       }
                     >
                       {item.text} · {
-                        item.status === 'computed_exact'
+                        displayStatus === 'computed_exact'
                           ? '计算且语义一致'
-                          : item.status === 'computed_coarse'
+                          : displayStatus === 'computed_coarse'
                             ? '计算得到，语义待确认'
-                            : item.status === 'computed'
-                              ? '代码计算'
-                              : item.status === 'semantic_mismatch'
+                            : displayStatus === 'semantic_mismatch'
                                 ? '计算存在，但语义不一致'
                                 : '模型给出，需复核'
                       }
                     </span>
+                      )
+                    })()
                   ))}
                 </div>
               </div>
@@ -321,7 +323,7 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
   const { turns, running, loadingHistory, send, stop, retry } = useAnalysis(sessionId)
   const [input, setInput] = useState('')
   const [startedAt, setStartedAt] = useState(0)
-  const [showEvidence, setShowEvidence] = useState(false)
+  const [evidenceTurn, setEvidenceTurn] = useState<Turn | null>(null)
 
   // 只追踪"用户是否贴着底部"。原来每来一条事件就强制滚到底，
   // 用户想往上翻的时候会被一直拽回来 —— 很烦。
@@ -388,7 +390,7 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
                 isLast={i === turns.length - 1}
                 running={running}
                 onRetry={retry}
-                onEvidence={() => setShowEvidence(true)}
+                onEvidence={() => setEvidenceTurn(t)}
               />
             ))}
 
@@ -396,7 +398,14 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
         </div>
       </div>
 
-      {showEvidence && <ProvenancePanel sessionId={sessionId} onClose={() => setShowEvidence(false)} />}
+      {evidenceTurn && (
+        <ProvenancePanel
+          sessionId={sessionId}
+          claimIds={evidenceTurn.claimIds}
+          artifactIds={evidenceTurn.evidenceArtifactIds}
+          onClose={() => setEvidenceTurn(null)}
+        />
+      )}
 
       {!atBottom && (
         <button

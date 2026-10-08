@@ -105,10 +105,12 @@ def _safe_import(name, *args, **kwargs):
     """
     root = name.split(".")[0]      # "os.path" → "os"，只看最外层包名
     if root not in ALLOWED_IMPORTS:
+        allowed = ", ".join(sorted(ALLOWED_IMPORTS))
         raise ImportError(
             f"import '{name}' is not allowed in this sandbox. "
-            "分析代码不要导入 tools、tool_utils、inspect 或 backend 内部模块；"
-            "data、df、pd、np 已预置，不需要 import。"
+            f"允许导入：{allowed}。"
+            "分析代码不要导入 tools、tool_utils、inspect、decimal 或 backend 内部模块；"
+            "data、df、pd、np 已预置，不需要 import；需要精确数值时请使用 float 或 np。"
         )
     return builtins.__import__(name, *args, **kwargs)   # 放行，走原版
 
@@ -158,6 +160,8 @@ class Sandbox:
         self._chart_spec: dict | None = None
         self._chart_publications: list[dict] = []
         self._charting_enabled = charting_enabled
+        self._expected_chart_type: str | None = None
+        self._chart_block_message = "已忽略绘图请求：当前问题未明确要求绘图。"
         self._chart_blocked = False
         self._metric_publications: list[dict] = []
 
@@ -177,9 +181,19 @@ class Sandbox:
         }
 
     # ── 出图：唯一被认可的文件写入路径 ──────────────────────
-    def set_charting_enabled(self, enabled: bool) -> None:
+    def set_charting_enabled(
+        self,
+        enabled: bool,
+        *,
+        expected_type: str | None = None,
+        block_message: str | None = None,
+    ) -> None:
         """Set whether this analysis turn is allowed to create chart artifacts."""
         self._charting_enabled = bool(enabled)
+        self._expected_chart_type = expected_type if enabled else None
+        self._chart_block_message = (
+            block_message or "已忽略绘图请求：当前问题未明确要求绘图。"
+        )
 
     def _block_chart(self) -> str:
         self._chart_blocked = True
@@ -215,6 +229,11 @@ class Sandbox:
         """Publish a validated interactive chart specification."""
         if not self._charting_enabled:
             return self._block_chart()
+        if self._expected_chart_type and chart_type != self._expected_chart_type:
+            raise ValueError(
+                f"用户明确要求的是 {self._expected_chart_type}，"
+                f"当前提交的是 {chart_type}。请修改 chart_type。"
+            )
 
         spec = normalize_chart_spec(
             chart_type=chart_type,
@@ -416,7 +435,7 @@ class Sandbox:
 
         result = self._stdout.getvalue()
         if self._chart_blocked:
-            result += "已忽略绘图请求：当前问题未明确要求绘图。\n"
+            result += f"{self._chart_block_message}\n"
 
         return Observation(
             ok=True,

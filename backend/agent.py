@@ -46,7 +46,7 @@ from backend.provenance import (
     _claim_semantic_status,
     _merge_semantic_status,
 )
-from backend.charting import question_requests_chart
+from backend.chart_intent import ChartIntent, detect_chart_intent
 from backend.sandbox import MAX_OUTPUT_CHARS, Observation
 from backend.tools import TOOLS, TOOL_SCHEMAS, ToolContext
 
@@ -87,6 +87,8 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析助手。用户提供了一�
 2. 通过 run_python 执行 pandas/numpy 代码来实际计算。
    **必须实际计算后才能下结论，禁止凭印象猜测数字。**
    data、df、pd、np 已预置；不要 import tools、tool_utils、inspect 或 backend 内部模块。
+   允许导入只有 pandas、numpy、matplotlib、datetime、json、math、re；不要 import decimal，
+   需要精确数值时直接使用 float 或 np。
    如果遇到禁止导入的错误，删除 import 并直接使用这些预置名称，不要再尝试检查模块或导入工具。
 3. 要看到结果，请使用 print()，或把表达式写在代码最后一行。
 4. 变量在多次 run_python 调用之间会保留，可以分步计算。
@@ -98,6 +100,11 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析助手。用户提供了一�
    用户明确要求绘图时，使用 matplotlib，并把同一段代码计算出的分类和系列数据同步传给
    publish_chart()，这样最终结论区可以显示交互式图表；需要 PNG 兼容图时，再调用 save_chart() 保存。
    publish_chart() 的 chart_type 只支持 bar、line、scatter、pie，使用英文参数名。
+   series 必须是对象列表，例如 series=[{{"name":"销售额","data":[10,20]}}]；
+   x_axis/y_axis 必须是对象，例如 x_axis={{"name":"月份"}}、y_axis={{"name":"销售额","unit":"元"}}。
+   如果同时需要事实和图表，先完成核心事实的计算并发布所有核心 publish_fact()/publish_metric()，
+   确认事实发布成功后再调用 publish_chart()/save_chart()；图表是可选展示，图表放在最后。
+   图表失败时不要重复发布或改写核心事实，只修正图表参数或直接省略图表。
 8. 先按当前 CSV 实际列名和内容识别分析对象，不要假设数据一定是销售场景。对最终结论中的关键事实（分类、日期、布尔值、排名和数值），用 publish_fact() 分别发布；旧场景也可用 publish_metric()。固定使用英文参数名（不要使用中文关键字参数名），旧接口示例的 metric_id="..." 仍然有效，业务值可中文：
    publish_fact(fact_id="best_month", fact_type="category", subject="月份", predicate="销售额最高", value="九月", label="销售额最高月份", required_dimensions={{"指标":"销售额"}}, context_dimensions={{"排名":1}}, formula="按月份汇总后取最大值", source_columns=["月份","金额"])
    数值支持结果也要单独发布为 numeric fact，并填写 unit。required_dimensions 是区分事实语义的必要条件；context_dimensions 只作背景，不要求答案逐字复述。
@@ -125,8 +132,11 @@ RECOVERY_LIMIT_PROMPT = (
 
 TOOL_ERROR_RECOVERY_PROMPT = (
     "上一次 run_python 调用失败。请根据错误信息只修正代码本身后重试；"
-    "data、df、pd、np 已预置，禁止导入 inspect、tools、tool_utils 或 backend。"
+    "data、df、pd、np 已预置，允许导入只有 pandas、numpy、matplotlib、datetime、json、math、re；"
+    "禁止导入 decimal、inspect、tools、tool_utils 或 backend。需要精确数值时使用 float 或 np。"
     "publish_metric 只使用英文参数名 metric_id、label、value、unit、dimensions、formula、source_columns；"
+    "publish_chart 的 series 必须是 [{name, data}] 对象列表，坐标轴必须是 {name: ...} 对象；"
+    "如果图表失败，不要重做核心事实发布；优先保留已确认的事实，单独修正或省略图表。"
     "不要通过 inspect 或其他导入来查询接口。"
 )
 
@@ -280,14 +290,49 @@ def _answer_event(
 # ══════════════════════════════════════════════════════════════
 
 
-def build_system_prompt(df: pd.DataFrame) -> str:
+def _chart_intent_instruction(chart_intent: ChartIntent | None) -> str:
+    if chart_intent is None:
+        return ""
+    if chart_intent.mode == "generate":
+        if chart_intent.chart_type:
+            return (
+                "【本轮图表意图】用户明确要求生成图表，指定类型为 "
+                f"{chart_intent.chart_type}。只有在完成核心计算后才生成图表，"
+                f"publish_chart(chart_type=...) 必须使用 {chart_intent.chart_type}。"
+            )
+        return (
+            "【本轮图表意图】用户明确要求生成图表，但未指定类型。"
+            "完成核心计算后，请根据数据选择合适的 bar、line、scatter 或 pie。"
+        )
+    if chart_intent.mode == "analyze_existing":
+        return (
+            "【本轮图表意图】用户是在分析已有图表。请回答其分析问题，"
+            "不要调用 publish_chart()、save_chart()，也不要生成新图表。"
+        )
+    if chart_intent.mode == "clarify":
+        return (
+            "【本轮图表意图】用户是否需要图表尚不明确。先请用户确认，"
+            "不要调用任何图表工具。"
+        )
+    return (
+        "【本轮图表意图】用户没有明确要求生成图表。不要调用 publish_chart()、"
+        "save_chart() 或 matplotlib。"
+    )
+
+
+def build_system_prompt(
+    df: pd.DataFrame,
+    chart_intent: ChartIntent | None = None,
+) -> str:
     lines = [f"行数：{len(df)}，列数：{len(df.columns)}", "", "列："]
     for col in df.columns:
         lines.append(f"  - {col} ({df[col].dtype})")
     lines += ["", "前 3 行样本：", df.head(3).to_string()]
     # 用拼接而不是塞进模板 —— 这段里有大量 {{ }}，
     # 塞进 str.format 模板会要求把每一个都转义成 {{{{ }}}}，极易写错。
-    return SYSTEM_PROMPT_TEMPLATE.format(schema="\n".join(lines))
+    prompt = SYSTEM_PROMPT_TEMPLATE.format(schema="\n".join(lines))
+    intent_instruction = _chart_intent_instruction(chart_intent)
+    return f"{prompt}\n\n{intent_instruction}" if intent_instruction else prompt
 
 
 # ══════════════════════════════════════════════════════════════
@@ -308,15 +353,33 @@ def run_analysis(
     注意函数签名里的 `-> Iterator[Event]`：
     它说明这个函数是"生成器"——用 yield 一次次吐事件，而不是 return 一个结果。
     """
-    # 绘图权限由用户问题决定，不由模型自行扩展。
-    ctx.tool_ctx.sandbox.set_charting_enabled(question_requests_chart(question))
+    # 绘图权限由结构化用户意图决定，不由模型自行扩展。
+    chart_intent = detect_chart_intent(question)
+    block_message = (
+        "当前请求用于分析已有图表，不重新生成图表。"
+        if chart_intent.mode == "analyze_existing"
+        else None
+    )
+    ctx.tool_ctx.sandbox.set_charting_enabled(
+        chart_intent.allows_generation,
+        expected_type=chart_intent.chart_type,
+        block_message=block_message,
+    )
 
     # 先把问题本身作为第一个事件吐出去 ——
     # 这样事件流才是自描述的（问题 → 过程 → 结论），
     # 前端切回历史会话时才知道"这一轮问的是什么"。
     yield _make_event(QuestionEvent, ctx, text=question)
 
-    schema = build_system_prompt(ctx.tool_ctx.df)
+    if chart_intent.mode == "clarify":
+        yield _answer_event(
+            ctx,
+            "“展示销售情况”可能是文字分析，也可能是生成图表。"
+            "请确认是否希望生成图表（例如饼图、柱状图或折线图）。",
+        )
+        return
+
+    schema = build_system_prompt(ctx.tool_ctx.df, chart_intent)
 
     messages: list[dict] = [
         {"role": "system", "content": schema},

@@ -1,5 +1,26 @@
 # 本次实施进度
 
+## 2026-10-08：计算证据侧栏按轮次筛选
+
+- 根因：侧栏只接收 `sessionId` 并展示会话级 API 的全部 claims；点击按钮时没有传递当前 Turn。
+- Turn 从 answer 事件提取 claim IDs，ChatPanel 保存被点击的 Turn 并传入侧栏。
+- 侧栏优先按 claim ID 精确筛选；旧事件按 artifact/claim_evidence 关系兜底；无定位信息时不显示其他轮次数据。
+- 新增前端回归测试，覆盖精确筛选、旧数据兜底、fail-closed 和事件映射。
+- 验证：`npm test` 67 passed；`npm run build` 成功。
+
+## 2026-10-08：数据预览检查弹窗
+
+- 已将原底部折叠表格改为“摘要栏 + 数据检查弹窗”。
+- 新增列类型归类、缺失值统计、质量状态和空值显示纯函数。
+- 弹窗支持列概览、数据样例、固定表头、横向滚动、遮罩关闭和 Escape 关闭。
+- 验证：`npm test` 72 passed；`npm run build` 成功；`git diff --check` 通过。
+
+## 2026-10-09：列概览改为水平转置表
+
+- 列概览已改为“属性为行、字段为列”的水平转置表，字段过多时只在概览表内横向滚动。
+- 后端样例从前 5 行扩大为最多 50 行，供弹窗内部滚动查看。
+- 验证：后端数据服务测试 6 passed；前端 `npm test` 73 passed；`npm run build` 成功；`git diff --check` 通过。
+
 ## 2026-10-04：通用事实语义确认
 
 - 在现有 `ArtifactRecord` / `publish_metric()` 兼容层上增加通用 `publish_fact()`。

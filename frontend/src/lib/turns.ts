@@ -76,6 +76,8 @@ export interface Turn {
   bareNumbers: string[]
   /** 本轮按生成顺序去重后的图表 ID */
   chartIds: string[]
+  /** 本轮 answer 事件生成的结构化结论 ID */
+  claimIds: string[]
   claims: Array<Record<string, unknown>>
   evidenceArtifactIds: string[]
   numericEvidence: Array<{ text: string; status: 'computed' | 'computed_exact' | 'computed_coarse' | 'semantic_mismatch' | 'model_stated' | 'unverified'; artifact_ids: string[]; metric_id?: string; metric_ids?: string[] }>
@@ -96,6 +98,7 @@ export function emptyTurn(question: string, pending = false): Turn {
     placeholderErrors: [],
     bareNumbers: [],
     chartIds: [],
+    claimIds: [],
     claims: [],
     evidenceArtifactIds: [],
     numericEvidence: [],
@@ -141,6 +144,9 @@ export function deriveTurns(events: AgentEvent[]): Turn[] {
       cur.substitutedCount = e.substituted_count ?? 0
       cur.placeholderErrors = e.placeholder_errors ?? []
       cur.bareNumbers = e.bare_numbers ?? []
+      cur.claimIds = (e.claims ?? [])
+        .map((claim) => claim.id)
+        .filter((id): id is string => typeof id === 'string')
       cur.claims = e.claims ?? []
       cur.evidenceArtifactIds = e.evidence_artifact_ids ?? []
       cur.numericEvidence = e.numeric_evidence ?? []

@@ -111,6 +111,9 @@ export default function InteractiveChart({
   }, [])
 
   useEffect(() => {
+    // 数据表视图会把 ECharts 容器从 DOM 中卸载。此时必须先释放旧实例，
+    // 切回图表后再针对新容器重新 init；否则 chartRef 会指向已不存在的 DOM。
+    if (view !== 'chart') return undefined
     if (!isChartSpec(spec) || !containerRef.current) {
       if (!errorNotifiedRef.current) {
         errorNotifiedRef.current = true
@@ -150,10 +153,10 @@ export default function InteractiveChart({
       chart.dispose()
       chartRef.current = null
     }
-  }, [chartId, spec])
+  }, [chartId, spec, view])
 
   useEffect(() => {
-    if (!chartRef.current || !isChartSpec(spec)) return
+    if (view !== 'chart' || !chartRef.current || !isChartSpec(spec)) return
     try {
       chartRef.current.setOption(buildChartOption(spec, palette, theme), true)
     } catch {
@@ -162,7 +165,7 @@ export default function InteractiveChart({
         onLoadErrorRef.current()
       }
     }
-  }, [palette, spec, theme])
+  }, [palette, spec, theme, view])
 
   function downloadImage() {
     const chart = chartRef.current

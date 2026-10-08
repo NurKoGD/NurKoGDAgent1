@@ -176,3 +176,32 @@ test('ChatPanel 必须实现三种状态，且不能再用盾牌图标', () => {
   // 盾牌图标暗示"认证通过"，是过度承诺 —— 必须不在
   assert.ok(!/ShieldCheck/.test(src), 'ShieldCheck 盾牌图标不能再用（那是过度承诺）')
 })
+
+test('查看计算证据必须携带当前轮次并只渲染筛选后的 claims', () => {
+  const chatPanel = readFileSync(join(SRC, 'components/ChatPanel.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  const provenancePanel = readFileSync(join(SRC, 'components/ProvenancePanel.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  assert.match(chatPanel, /onEvidence=\{\(\) => setEvidenceTurn\(t\)\}/, '按钮没有把当前 Turn 交给侧栏')
+  assert.match(chatPanel, /claimIds=\{evidenceTurn\.claimIds\}/, '当前轮 claim ID 没有传给侧栏')
+  assert.match(chatPanel, /artifactIds=\{evidenceTurn\.evidenceArtifactIds\}/, '旧事件兼容所需 artifact ID 没有传给侧栏')
+  assert.match(provenancePanel, /selectProvenanceClaims\(data\.claims, claimIds, artifactIds, data\.claim_evidence\)/, '侧栏没有按本轮证据筛选')
+  assert.match(provenancePanel, /selectedClaims\.map\(\(claim\)/, '侧栏仍可能直接渲染全会话 claims')
+})
+
+test('数据预览默认只显示摘要，详细检查使用可关闭弹窗', () => {
+  const src = readFileSync(join(SRC, 'components/DataPreview.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  assert.match(src, /role="dialog"/, '数据检查没有 dialog 语义')
+  assert.match(src, /aria-modal="true"/, '数据检查弹窗没有声明模态状态')
+  assert.match(src, /event\.key === 'Escape'/, '数据检查弹窗没有 Escape 关闭')
+  assert.match(src, /event\.target === event\.currentTarget/, '点击遮罩不会关闭数据检查')
+  assert.match(src, /查看数据详情/, '底部摘要没有打开详情的入口')
+  assert.match(src, /setDialogOpen\(true\)/, '底部摘要没有打开弹窗状态')
+  assert.match(src, /数据样例/, '弹窗没有数据样例区域')
+})

@@ -7,6 +7,70 @@ export type EvidenceItem = Record<string, unknown> & {
   label?: string
 }
 
+/**
+ * 按当前对话轮次筛选会话级 provenance 返回的 claims。
+ *
+ * 后端接口按 session 返回数据，但“查看计算证据”是轮次级操作。
+ * 优先使用 answer 事件中的 claim ID；旧事件没有 claim ID 时，
+ * 才使用该轮携带的 artifact ID 做兼容兜底。没有定位信息时返回空，
+ * 绝不把整个会话的 claims 当成本轮证据。
+ */
+export function selectProvenanceClaims(
+  claims: Array<Record<string, unknown>> = [],
+  claimIds: string[] = [],
+  artifactIds: string[] = [],
+  claimEvidence: Array<Record<string, unknown>> = [],
+): Array<Record<string, unknown>> {
+  if (claimIds.length > 0) {
+    const ids = new Set(claimIds.map(String))
+    return claims.filter((claim) => ids.has(String(claim.id)))
+  }
+
+  if (artifactIds.length === 0) return []
+  const artifacts = new Set(artifactIds.map(String))
+  const artifactsByClaim = new Map<string, Set<string>>()
+  for (const relation of claimEvidence) {
+    const claimId = relation.claim_id
+    const artifactId = relation.artifact_id
+    if (claimId == null || artifactId == null) continue
+    const ids = artifactsByClaim.get(String(claimId)) ?? new Set<string>()
+    ids.add(String(artifactId))
+    artifactsByClaim.set(String(claimId), ids)
+  }
+
+  return claims.filter((claim) => {
+    const referencedArtifacts = new Set<string>()
+    const relatedArtifacts = artifactsByClaim.get(String(claim.id))
+    if (relatedArtifacts) {
+      for (const id of relatedArtifacts) referencedArtifacts.add(id)
+    }
+    const collect = (value: unknown) => {
+      if (!Array.isArray(value)) return
+      for (const item of value) {
+        if (typeof item === 'string' || typeof item === 'number') {
+          referencedArtifacts.add(String(item))
+        } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const ids = (item as Record<string, unknown>).artifact_ids
+          if (Array.isArray(ids)) {
+            for (const id of ids) {
+              if (typeof id === 'string' || typeof id === 'number') {
+                referencedArtifacts.add(String(id))
+              }
+            }
+          }
+        }
+      }
+    }
+
+    collect(claim.evidence)
+    collect(claim.artifact_ids)
+    collect(claim.fact_evidence)
+    collect(claim.numeric_evidence)
+    collect(claim.metric_claims)
+    return [...referencedArtifacts].some((id) => artifacts.has(id))
+  })
+}
+
 function asEvidenceItems(value: unknown): EvidenceItem[] {
   if (!Array.isArray(value)) return []
   return value
@@ -85,16 +149,19 @@ export function mergeEvidence(
   return result
 }
 
+/** 将旧版 `computed` 映射为当前产品可对用户承诺的展示状态。 */
+export function evidenceDisplayStatus(status: unknown): string {
+  return status === 'computed' ? 'computed_coarse' : String(status ?? 'unverified')
+}
+
 export function evidenceStatusLabel(status: unknown): string {
-  switch (status) {
+  switch (evidenceDisplayStatus(status)) {
     case 'computed_exact':
       return '已由代码计算，且与结论对应'
     case 'computed_partial':
       return '部分关键事实已确认'
     case 'computed_coarse':
-      return '已找到代码计算结果，但对应关系尚不明确'
-    case 'computed':
-      return '代码执行产生了这个值，业务含义未单独确认'
+      return '计算得到，语义待确认'
     case 'semantic_mismatch':
       return '与已记录的代码事实不一致'
     case 'model_stated':

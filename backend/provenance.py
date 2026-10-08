@@ -44,6 +44,17 @@ _MONTH_MENTION_RE = re.compile(
     re.IGNORECASE,
 )
 _DATE_MENTION_RE = re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b")
+_BUSINESS_UNIT_RE = re.compile(
+    r"%|百分比|百分点|[$€£¥₹]|元|万元|亿元|美元|欧元|英镑|日元|人民币|"
+    r"USD|EUR|JPY|CNY|RMB|dollars?|euros?|"
+    r"people|persons?|items?|units?|stores?|shops?|rows?|records?|steps?|"
+    r"个|家|笔|次|天|件|条|户|人|位|台|箱|吨|公斤|千|万|亿",
+    re.IGNORECASE,
+)
+_LOW_SIGNAL_CONTEXT_RE = re.compile(
+    r"中间|步骤|索引|序号|记录|临时|循环|行号|下标|内部值|中间结果",
+    re.IGNORECASE,
+)
 
 
 def _uid(prefix: str) -> str:
@@ -477,10 +488,28 @@ def annotate_answer_numbers(
             for artifact in artifacts
             if any(_number_matches(number, candidate) for candidate in artifact.numeric_values)
         ]
-        evidence: dict[str, Any] = {"text": raw, "status": "model_stated", "artifact_ids": matches}
         if matches:
             matched_artifacts = [artifact for artifact in artifacts if artifact.id in matches]
-            metric_artifacts = [artifact for artifact in artifacts if artifact.metric_id]
+            structured_matches = [
+                artifact for artifact in matched_artifacts
+                if artifact.metric_id or artifact.fact_id
+            ]
+            if not structured_matches and _should_hide_unstructured_number(
+                visible,
+                match,
+                number,
+                matched_artifacts,
+            ):
+                # 普通执行产物只能证明“这个数字曾经出现过”。没有单位或
+                # 业务上下文的小整数通常是循环计数、索引或中间值，不能给
+                # 用户制造一条看似可靠的数字证据。
+                continue
+        evidence: dict[str, Any] = {"text": raw, "status": "model_stated", "artifact_ids": matches}
+        if matches:
+            metric_artifacts = [
+                artifact for artifact in artifacts
+                if artifact.metric_id or artifact.fact_id
+            ]
             matched_metrics = [artifact for artifact in metric_artifacts if artifact.id in matches]
             if metric_artifacts:
                 sentence = _sentence_for_match(visible, match.start(), match.end())
@@ -516,6 +545,31 @@ def annotate_answer_numbers(
                 break
         out.append(evidence)
     return out
+
+
+def _should_hide_unstructured_number(
+    answer: str,
+    match: re.Match[str],
+    number: float,
+    artifacts: list[ArtifactRecord],
+) -> bool:
+    """Hide low-signal small values from unstructured execution artifacts.
+
+    This deliberately applies only to ordinary artifacts.  A structured fact
+    with a label/dimension remains visible even when its value is a small
+    integer (for example, “3 个门店”).
+    """
+    if any(artifact.unit or artifact.label for artifact in artifacts):
+        return False
+    if abs(number) > 100 or not number.is_integer():
+        return False
+    # 只看数字紧邻的上下文。若窗口扩得过大，会把后面另一项金额的“元”
+    # 错误地借给当前这个中间值（例如“5、28；西区销售额为233014元”）。
+    local_context = answer[max(0, match.start() - 6): match.end() + 7]
+    if _BUSINESS_UNIT_RE.search(local_context):
+        return False
+    sentence = _sentence_for_match(answer, match.start(), match.end())
+    return bool(_LOW_SIGNAL_CONTEXT_RE.search(sentence))
 
 
 def _non_claim_number_spans(answer: str) -> list[tuple[int, int]]:
@@ -920,7 +974,11 @@ def _metric_is_semantically_mismatched(
 
 
 def _attach_metric_reference(evidence: dict[str, Any], artifacts: list[ArtifactRecord]) -> None:
-    metric_ids = [artifact.metric_id for artifact in artifacts if artifact.metric_id]
+    metric_ids = [
+        artifact.metric_id or artifact.fact_id
+        for artifact in artifacts
+        if artifact.metric_id or artifact.fact_id
+    ]
     if len(metric_ids) == 1:
         evidence["metric_id"] = metric_ids[0]
     elif metric_ids:

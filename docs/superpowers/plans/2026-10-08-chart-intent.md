@@ -16,7 +16,7 @@
 - Create: `backend/tests/test_chart_intent.py`
 - Modify: `backend/tests/test_charting.py`
 
-- [ ] **Step 1: Add tests for normalization and all intent modes**
+- [x] **Step 1: Add tests for normalization and all intent modes**
 
 Create `backend/tests/test_chart_intent.py`:
 
@@ -88,7 +88,7 @@ In `backend/tests/test_charting.py`, extend the parameter table for `test_questi
 ("请生成销售情况图表", True),
 ```
 
-- [ ] **Step 2: Run the focused tests and verify they fail for the missing parser**
+- [x] **Step 2: Run the focused tests and verify they fail for the missing parser**
 
 Run:
 
@@ -104,7 +104,7 @@ Expected: collection fails because `backend.chart_intent` has not been created y
 - Create: `backend/chart_intent.py`
 - Test: `backend/tests/test_chart_intent.py`
 
-- [ ] **Step 1: Implement the data model, aliases, normalization, and ordered decisions**
+- [x] **Step 1: Implement the data model, aliases, normalization, and ordered decisions**
 
 Create `backend/chart_intent.py` with these public definitions and rules:
 
@@ -153,7 +153,7 @@ Implement `normalize_question(question: str) -> str` using Unicode NFKC, `casefo
 
 For alias matching, search longest aliases first, use word boundaries for English aliases, and preserve the matched spelling from the normalized question in `matched_terms`. Return a concise Chinese `reason` for every mode.
 
-- [ ] **Step 2: Run parser tests and verify they pass**
+- [x] **Step 2: Run parser tests and verify they pass**
 
 Run:
 
@@ -171,7 +171,7 @@ Expected: all parser and compatibility-table cases pass.
 - Modify: `backend/tests/test_charting.py`
 - Modify: `backend/tests/test_agent.py`
 
-- [ ] **Step 1: Add tests for compatibility and ambiguous-turn behavior**
+- [x] **Step 1: Add tests for compatibility and ambiguous-turn behavior**
 
 In `backend/tests/test_agent.py`, add:
 
@@ -210,7 +210,7 @@ def test_existing_chart_analysis_does_not_create_new_chart(ctx):
     assert observation.chart_id is None
 ```
 
-- [ ] **Step 2: Run the two new Agent tests and verify they fail**
+- [x] **Step 2: Run the two new Agent tests and verify they fail**
 
 Run:
 
@@ -220,7 +220,7 @@ $env:PYTHONUTF8='1'; python -m pytest backend/tests/test_agent.py::test_ambiguou
 
 Expected: FAIL because `run_analysis()` does not yet distinguish `clarify`.
 
-- [ ] **Step 3: Make the legacy boolean function delegate to the parser**
+- [x] **Step 3: Make the legacy boolean function delegate to the parser**
 
 In `backend/charting.py`, import `detect_chart_intent` and replace the regex implementation in `question_requests_chart()` with:
 
@@ -232,7 +232,7 @@ def question_requests_chart(question: str) -> bool:
 
 Remove `_CHART_INTENT_PATTERNS` and its direct regex imports if unused.
 
-- [ ] **Step 4: Pass the structured intent through `run_analysis()`**
+- [x] **Step 4: Pass the structured intent through `run_analysis()`**
 
 In `backend/agent.py`:
 
@@ -244,7 +244,7 @@ In `backend/agent.py`:
 
 Keep the optional argument so existing callers and tests using `build_system_prompt(df)` remain compatible.
 
-- [ ] **Step 5: Run Agent and chart intent tests**
+- [x] **Step 5: Run Agent and chart intent tests**
 
 Run:
 
@@ -262,7 +262,7 @@ Expected: all relevant tests pass.
 - Modify: `backend/tests/test_sandbox.py`
 - Modify: `backend/tests/test_agent.py`
 
-- [ ] **Step 1: Add a failing test for chart-type mismatch**
+- [x] **Step 1: Add a failing test for chart-type mismatch**
 
 In `backend/tests/test_sandbox.py`, add:
 
@@ -279,7 +279,7 @@ def test_publish_chart_rejects_type_different_from_explicit_user_request(sb):
     assert "当前提交的是 line" in obs.result
 ```
 
-- [ ] **Step 2: Run the test and verify it fails**
+- [x] **Step 2: Run the test and verify it fails**
 
 Run:
 
@@ -289,7 +289,7 @@ $env:PYTHONUTF8='1'; python -m pytest backend/tests/test_sandbox.py::test_publis
 
 Expected: FAIL because the sandbox does not yet store or enforce an expected chart type.
 
-- [ ] **Step 3: Extend sandbox chart configuration without breaking the old API**
+- [x] **Step 3: Extend sandbox chart configuration without breaking the old API**
 
 Change the signature to:
 
@@ -304,7 +304,7 @@ def set_charting_enabled(
 
 Store `expected_type` only when `enabled` is true. In `publish_chart()`, before normalizing the spec, raise `ValueError` if an expected type exists and differs from `chart_type`, with the exact user-readable message asserted by the test. In `run_analysis()`, call `set_charting_enabled(chart_intent.allows_generation, expected_type=chart_intent.chart_type)`; `None` leaves model type selection open.
 
-- [ ] **Step 4: Run sandbox and Agent tests**
+- [x] **Step 4: Run sandbox and Agent tests**
 
 Run:
 
@@ -320,11 +320,11 @@ Expected: all sandbox and Agent tests pass, including ordinary-question blocking
 - Modify: `docs/开发进度.md`
 - Verify: `backend/tests/`, `frontend/`
 
-- [ ] **Step 1: Add the new implementation record**
+- [x] **Step 1: Add the new implementation record**
 
 Append a dated section to `docs/开发进度.md` describing the structured intent modes, normalization and synonym registry, sandbox enforcement, compatibility wrapper, clarification behavior, type mismatch response, and focused regression coverage. Record only test results actually observed.
 
-- [ ] **Step 2: Run all backend tests**
+- [x] **Step 2: Run all backend tests**
 
 Run:
 
@@ -334,7 +334,7 @@ $env:PYTHONUTF8='1'; python -m pytest -q
 
 Expected: all backend tests pass.
 
-- [ ] **Step 3: Run all frontend tests and production build**
+- [x] **Step 3: Run all frontend tests and production build**
 
 From `frontend/`, run:
 
@@ -345,7 +345,7 @@ npm run build
 
 Expected: all frontend tests pass and Vite builds successfully. An existing large-chunk warning may remain.
 
-- [ ] **Step 4: Check final diff formatting**
+- [x] **Step 4: Check final diff formatting**
 
 Run:
 

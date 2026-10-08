@@ -154,6 +154,17 @@ def test_blocked_import_explains_preloaded_analysis_names(sb):
     assert "不需要 import" in obs.result
 
 
+def test_blocked_import_explains_allowed_modules_and_decimal_alternative(sb):
+    """禁止导入时要能直接告诉模型可用范围和替代写法。"""
+    obs = sb.run("import decimal")
+
+    assert obs.ok is False
+    assert "decimal" in obs.result
+    assert "允许导入" in obs.result
+    assert "float" in obs.result
+    assert "numpy" in obs.result
+
+
 def test_save_chart_records_chart_id(sb):
     obs = sb.run(
         "import matplotlib.pyplot as plt\n"
@@ -189,6 +200,30 @@ def test_publish_chart_rejects_invalid_spec_without_breaking_sandbox(sb):
     assert "长度" in obs.result or "length" in obs.result.lower()
 
 
+def test_publish_chart_series_error_includes_correct_shape(sb):
+    """series 写错时，错误必须给出模型可直接照抄的结构。"""
+    obs = sb.run(
+        "publish_chart("
+        "chart_type='bar', title='金额', categories=['甲','乙'], "
+        "series=[10, 20])"
+    )
+
+    assert obs.ok is False
+    assert "series=[{'name': '销售额', 'data': [10, 20]}]" in obs.result
+
+
+def test_publish_chart_axis_error_includes_correct_shape(sb):
+    """坐标轴必须是对象，并给出 name 字段的正确示例。"""
+    obs = sb.run(
+        "publish_chart("
+        "chart_type='bar', title='金额', categories=['甲','乙'], "
+        "series=[{'name':'金额','data':[10, 20]}], x_axis='月份')"
+    )
+
+    assert obs.ok is False
+    assert "x_axis={'name': '月份'}" in obs.result
+
+
 def test_save_chart_and_publish_chart_reuse_one_chart_id(sb):
     obs = sb.run(
         "import matplotlib.pyplot as plt\n"
@@ -219,6 +254,32 @@ def test_charting_can_be_disabled_without_writing_png_or_publication(sb):
     assert sb.consume_chart_publications() == []
     assert list(sb.chart_dir.glob("*.png")) == []
     assert "未明确要求绘图" in obs.result
+
+
+def test_charting_block_message_can_explain_existing_chart_mode(sb):
+    sb.set_charting_enabled(
+        False,
+        block_message="当前请求用于分析已有图表，不重新生成图表。",
+    )
+    obs = sb.run(
+        "publish_chart(chart_type='bar', title='金额', "
+        "categories=['甲','乙'], series=[{'name':'金额','data':[1,2]}])"
+    )
+
+    assert obs.ok is True
+    assert "分析已有图表" in obs.result
+
+
+def test_publish_chart_rejects_type_different_from_explicit_user_request(sb):
+    sb.set_charting_enabled(True, expected_type="pie")
+    obs = sb.run(
+        "publish_chart(chart_type='line', title='销售', categories=['甲','乙'], "
+        "series=[{'name':'销售额','data':[10,20]}])"
+    )
+
+    assert obs.ok is False
+    assert "用户明确要求的是 pie" in obs.result
+    assert "当前提交的是 line" in obs.result
 
 
 def test_plot_uses_chinese_font():

@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react'
 import { getProvenance, type ProvenanceData } from '../lib/api'
 import {
   artifactsForEvidence,
+  evidenceDisplayStatus,
   evidenceStatusLabel,
   mergeEvidence,
+  selectProvenanceClaims,
   type EvidenceItem,
 } from '../lib/provenance'
 
@@ -16,9 +18,9 @@ function formatDimensions(dimensions: unknown) {
 }
 
 function evidenceStatusClass(status: unknown) {
-  if (status === 'computed_exact') return 'text-xs text-ok'
-  if (status === 'computed_partial' || status === 'computed_coarse') return 'text-xs text-info'
-  if (status === 'computed') return 'text-xs text-fg-muted'
+  const displayStatus = evidenceDisplayStatus(status)
+  if (displayStatus === 'computed_exact') return 'text-xs text-ok'
+  if (displayStatus === 'computed_partial' || displayStatus === 'computed_coarse') return 'text-xs text-info'
   return 'text-xs text-warn-strong'
 }
 
@@ -112,15 +114,23 @@ function EvidenceDetails({
 
 export default function ProvenancePanel({
   sessionId,
+  claimIds,
+  artifactIds,
   onClose,
 }: {
   sessionId: string
+  claimIds: string[]
+  artifactIds: string[]
   onClose: () => void
 }) {
   const [data, setData] = useState<ProvenanceData | null>(null)
   useEffect(() => {
     void getProvenance(sessionId).then(setData).catch(() => setData(null))
   }, [sessionId])
+
+  const selectedClaims = data
+    ? selectProvenanceClaims(data.claims, claimIds, artifactIds, data.claim_evidence)
+    : []
 
   return (
     <aside
@@ -155,17 +165,24 @@ export default function ProvenancePanel({
             </p>
           </section>
           <p className="rounded-md bg-surface-sunken p-3 text-xs text-fg-muted">
-            这些状态表示代码执行结果与结论的对应程度，不代表公式或业务口径已经独立证明正确。
+            当前仅展示你点击的这一轮结论对应的证据。状态表示代码执行结果与结论的对应程度，
+            不代表公式或业务口径已经独立证明正确。
           </p>
           <section>
             <h3 className="text-xs font-medium text-fg-muted">结论与关键事实</h3>
-            {data.claims.length === 0 ? (
-              <p className="mt-2 text-sm text-fg-muted">暂无结构化结论</p>
+            {selectedClaims.length === 0 ? (
+              <p className="mt-2 text-sm text-fg-muted">
+                本轮没有可定位的结构化证据；不会显示其他轮次的结论。
+              </p>
             ) : (
-              data.claims.map((claim) => {
+              selectedClaims.map((claim) => {
                 const evidence = mergeEvidence(
-                  claim.fact_evidence,
-                  claim.numeric_evidence,
+                  Array.isArray(claim.fact_evidence)
+                    ? claim.fact_evidence as Array<Record<string, unknown>>
+                    : [],
+                  Array.isArray(claim.numeric_evidence)
+                    ? claim.numeric_evidence as Array<Record<string, unknown>>
+                    : [],
                 )
                 return (
                   <div
