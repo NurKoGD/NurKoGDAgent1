@@ -186,7 +186,29 @@ def test_ambiguous_chart_request_returns_clarification_without_tool_calls(ctx):
     assert llm.calls == []
 ```
 
-Add another test that `run_analysis("图表中哪个月份最高", ...)` does not create a chart even if the fake model attempts `publish_chart()`. Assert the resulting observation has `chart_id is None`.
+Also add this exact test to prove that an existing-chart question cannot create a new chart even if the model attempts it:
+
+```python
+def test_existing_chart_analysis_does_not_create_new_chart(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={"code": (
+                "publish_chart(chart_type='bar', title='销售额', "
+                "categories=['甲','乙'], "
+                "series=[{'name':'销售额','data':[10,20]}])"
+            )},
+        )]),
+        Reply(content="图表中乙最高。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("图表中哪个月份最高", llm, ctx))
+    observation = next(event for event in events if isinstance(event, ObservationEvent))
+
+    assert observation.ok is True
+    assert observation.chart_id is None
+```
 
 - [ ] **Step 2: Run the two new Agent tests and verify they fail**
 
