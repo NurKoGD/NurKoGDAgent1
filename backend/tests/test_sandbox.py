@@ -204,6 +204,23 @@ def test_save_chart_and_publish_chart_reuse_one_chart_id(sb):
     assert (sb.chart_dir / f"{obs.chart_id}.png").exists()
 
 
+def test_charting_can_be_disabled_without_writing_png_or_publication(sb):
+    sb.set_charting_enabled(False)
+    obs = sb.run(
+        "import matplotlib.pyplot as plt\n"
+        "plt.plot([1, 2, 3])\n"
+        "publish_chart(chart_type='line', title='金额', "
+        "categories=['甲','乙','丙'], series=[{'name':'金额','data':[1,2,3]}])\n"
+        "save_chart()"
+    )
+
+    assert obs.ok, obs.result
+    assert obs.chart_id is None
+    assert sb.consume_chart_publications() == []
+    assert list(sb.chart_dir.glob("*.png")) == []
+    assert "未明确要求绘图" in obs.result
+
+
 def test_plot_uses_chinese_font():
     """画图必须配中文字体 —— 否则图上所有中文都变成方块 ▯▯▯。
 

@@ -140,7 +140,13 @@ class Sandbox:
     第二步还能用。没有这一条，Agent 就没法分步计算。
     """
 
-    def __init__(self, df: pd.DataFrame, chart_dir: str | Path) -> None:
+    def __init__(
+        self,
+        df: pd.DataFrame,
+        chart_dir: str | Path,
+        *,
+        charting_enabled: bool = True,
+    ) -> None:
         self.chart_dir = Path(chart_dir)
         self.chart_dir.mkdir(parents=True, exist_ok=True)
         # ← 语法：StringIO 是"内存里的一个文件"，用来接住 print 的输出。
@@ -151,6 +157,8 @@ class Sandbox:
         self._chart_id: str | None = None
         self._chart_spec: dict | None = None
         self._chart_publications: list[dict] = []
+        self._charting_enabled = charting_enabled
+        self._chart_blocked = False
         self._metric_publications: list[dict] = []
 
         # 这个字典 = "模型写的代码所看到的世界"。
@@ -169,11 +177,23 @@ class Sandbox:
         }
 
     # ── 出图：唯一被认可的文件写入路径 ──────────────────────
+    def set_charting_enabled(self, enabled: bool) -> None:
+        """Set whether this analysis turn is allowed to create chart artifacts."""
+        self._charting_enabled = bool(enabled)
+
+    def _block_chart(self) -> str:
+        self._chart_blocked = True
+        plt.close("all")
+        return ""
+
     def save_chart(self) -> str:
         """把当前 matplotlib 图保存到服务端指定目录，返回 chart_id。
 
         文件名由服务端生成，模型无法指定路径。
         """
+        if not self._charting_enabled:
+            return self._block_chart()
+
         chart_id = self._chart_id or uuid.uuid4().hex
         # ← 语法：Path 对象用 / 拼路径（不是除法！），等价于 os.path.join
         plt.savefig(self.chart_dir / f"{chart_id}.png", bbox_inches="tight", dpi=110)
@@ -193,6 +213,9 @@ class Sandbox:
         y_axis: dict | None = None,
     ) -> str:
         """Publish a validated interactive chart specification."""
+        if not self._charting_enabled:
+            return self._block_chart()
+
         spec = normalize_chart_spec(
             chart_type=chart_type,
             title=title,
@@ -376,6 +399,7 @@ class Sandbox:
         self._chart_id = None
         self._chart_spec = None
         self._chart_publications.clear()
+        self._chart_blocked = False
         self._metric_publications.clear()
 
         try:
@@ -390,9 +414,13 @@ class Sandbox:
             # 截断掉就没法自我纠错了 —— 这是本项目的核心能力，不能省。
             return Observation(ok=False, result=self._truncate(traceback.format_exc()))
 
+        result = self._stdout.getvalue()
+        if self._chart_blocked:
+            result += "已忽略绘图请求：当前问题未明确要求绘图。\n"
+
         return Observation(
             ok=True,
-            result=self._truncate(self._stdout.getvalue()),   # 抓到的 print 输出
+            result=self._truncate(result),                    # 抓到的 print 输出
             chart_id=self._chart_id,                          # 如果这轮出图了
         )
 

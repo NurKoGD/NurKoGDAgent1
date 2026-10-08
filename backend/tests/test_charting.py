@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from backend.charting import normalize_chart_spec
+from backend.charting import normalize_chart_spec, question_requests_chart
 
 
 def test_normalize_bar_chart_preserves_categories_series_and_unit():
@@ -61,3 +61,18 @@ def test_normalize_chart_spec_supports_axes_and_scatter_values():
     assert spec["chart_type"] == "scatter"
     assert spec["x_axis"] == {"name": "x", "type": "value"}
     assert spec["y_axis"] == {"name": "y", "unit": "分"}
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("哪个月卖得最好？", False),
+        ("总销售额是多少？", False),
+        ("把各门店销售额画成柱状图", True),
+        ("请展示销售额图表", True),
+        ("请可视化销售趋势", True),
+        ("图表中哪个类别最高？", False),
+    ],
+)
+def test_question_requests_chart_only_for_explicit_chart_intent(question, expected):
+    assert question_requests_chart(question) is expected

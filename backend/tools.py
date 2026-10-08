@@ -148,6 +148,7 @@ class RunPythonTool:
         "不需要自己 import；禁止导入 tools、tool_utils、inspect 或 backend 内部模块。"
         "要看到结果，请使用 print()，或把表达式写在代码最后一行。"
         "变量在多次调用之间会保留，可以分步计算（例如先筛选，再对结果汇总）。"
+        "只有用户明确要求画图、图表或可视化时才允许生成图表；普通数字/分类/排名问题不要画图。"
         "需要画图时，先 import matplotlib.pyplot as plt，绘图完成后调用 save_chart() 保存，"
         "不要使用 plt.savefig。为了让最终结论区显示可交互图表，"
         "请把同一段代码算出的分类和系列数据同步传给 publish_chart()；"

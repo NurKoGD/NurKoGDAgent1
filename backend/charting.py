@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from numbers import Integral, Real
 from typing import Any
 
@@ -10,6 +11,23 @@ SUPPORTED_CHART_TYPES = {"bar", "line", "scatter", "pie"}
 MAX_CATEGORIES = 5000
 MAX_SERIES = 12
 MAX_POINTS = 60_000
+
+# 这是“是否允许生成图表”的最小确定性闸门。
+# 不能只依赖模型理解提示词，否则普通问题也可能被模型自行扩展成绘图任务。
+_CHART_INTENT_PATTERNS = (
+    re.compile(r"(画|绘|作|制|生成|展示|显示|做|给我).{0,16}(图|可视化)"),
+    re.compile(r"可视化"),
+    re.compile(r"(柱状图|条形图|折线图|饼图|散点图|直方图|趋势图)"),
+    re.compile(r"\b(plot|chart|visualize|visualization)\b"),
+)
+
+
+def question_requests_chart(question: str) -> bool:
+    """Return whether the user explicitly asks for a chart or visualization."""
+    if not isinstance(question, str):
+        return False
+    normalized = question.strip().lower()
+    return any(pattern.search(normalized) for pattern in _CHART_INTENT_PATTERNS)
 
 
 def _plain_value(value: Any, *, numeric: bool = False) -> Any:

@@ -60,6 +60,60 @@ def test_tool_call_cycle_then_answer(ctx):
     assert "金额" in obs.result
 
 
+def test_plain_question_blocks_model_requested_chart(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={
+                "code": (
+                    "import matplotlib.pyplot as plt\n"
+                    "plt.plot([1, 2, 3])\n"
+                    "publish_chart(chart_type='line', title='金额', "
+                    "categories=['甲','乙','丙'], "
+                    "series=[{'name':'金额','data':[1,2,3]}])\n"
+                    "save_chart()"
+                ),
+            },
+        )]),
+        Reply(content="哪个月最好是 6 月。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("哪个月卖得最好？", llm, ctx))
+    observation = next(event for event in events if isinstance(event, ObservationEvent))
+
+    assert observation.ok is True
+    assert observation.chart_id is None
+    assert list(ctx.tool_ctx.sandbox.chart_dir.glob("*.png")) == []
+
+
+def test_explicit_chart_question_allows_model_requested_chart(ctx):
+    llm = FakeLLM([
+        Reply(content=None, tool_calls=[ToolCall(
+            id="c1",
+            name="run_python",
+            args={
+                "code": (
+                    "import matplotlib.pyplot as plt\n"
+                    "plt.plot([1, 2, 3])\n"
+                    "publish_chart(chart_type='line', title='金额', "
+                    "categories=['甲','乙','丙'], "
+                    "series=[{'name':'金额','data':[1,2,3]}])\n"
+                    "save_chart()"
+                ),
+            },
+        )]),
+        Reply(content="图表已生成。", tool_calls=[]),
+    ])
+
+    events = list(run_analysis("请把金额画成折线图。", llm, ctx))
+    observation = next(event for event in events if isinstance(event, ObservationEvent))
+
+    assert observation.ok is True
+    assert observation.chart_id is not None
+    assert list(ctx.tool_ctx.sandbox.chart_dir.glob("*.png"))
+
+
 def test_assistant_and_tool_messages_are_paired(ctx):
     """消息必须成对追加，否则 API 报错。这是最容易踩的坑。"""
     llm = FakeLLM([
