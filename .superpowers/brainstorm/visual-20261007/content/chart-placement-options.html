@@ -1,0 +1,62 @@
+<h2>图表放在哪里更合适？</h2>
+<p class="subtitle">当前图表只出现在“思考过程”。下面比较三种把它带到最终结论区的方式。</p>
+
+<div class="cards">
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image" style="padding:16px;background:#f8fafc;">
+      <div style="font:600 12px system-ui;color:#0f172a;margin-bottom:9px;">方案 A · 结论下直接展示</div>
+      <div style="border:1px solid #e2e8f0;border-radius:9px;background:white;padding:12px;font:13px/1.55 system-ui;color:#334155;">
+        <div style="margin-bottom:8px;">西区销售额最高，为 <b>233,014 元</b>。</div>
+        <div style="height:104px;border-bottom:1px solid #cbd5e1;border-left:1px solid #cbd5e1;display:flex;align-items:end;gap:12px;padding:7px 9px 0;">
+          <div style="width:28%;height:68%;background:#93c5fd;border-radius:4px 4px 0 0;"></div>
+          <div style="width:28%;height:95%;background:#2563eb;border-radius:4px 4px 0 0;"></div>
+          <div style="width:28%;height:54%;background:#bfdbfe;border-radius:4px 4px 0 0;"></div>
+        </div>
+        <div style="display:flex;justify-content:space-around;color:#64748b;font-size:10px;padding-top:4px;"><span>东区</span><span>西区</span><span>北区</span></div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>结论后立即显示</h3>
+      <p>最直观，用户读完结论马上能看到支撑图；适合“哪个最高/趋势如何”这类问题。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image" style="padding:16px;background:#f8fafc;">
+      <div style="font:600 12px system-ui;color:#0f172a;margin-bottom:9px;">方案 B · 图表结果卡片</div>
+      <div style="border:1px solid #e2e8f0;border-radius:9px;background:white;padding:12px;font:13px/1.55 system-ui;color:#334155;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b>销售额对比</b><span style="font-size:10px;color:#64748b;">已由代码计算</span></div>
+        <div style="display:flex;gap:7px;align-items:end;height:76px;padding:5px 4px;border-bottom:1px solid #cbd5e1;">
+          <div style="flex:1;height:45%;background:#bfdbfe;border-radius:3px 3px 0 0;"></div>
+          <div style="flex:1;height:86%;background:#2563eb;border-radius:3px 3px 0 0;"></div>
+          <div style="flex:1;height:67%;background:#93c5fd;border-radius:3px 3px 0 0;"></div>
+        </div>
+        <div style="margin-top:8px;color:#1d4ed8;font-size:11px;">关键发现：西区比东区高 1,027 元</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>独立结果卡片</h3>
+      <p>图表、关键发现、数据来源放在一个结果块中；信息最完整，适合正式分析报告。</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image" style="padding:16px;background:#f8fafc;">
+      <div style="font:600 12px system-ui;color:#0f172a;margin-bottom:9px;">方案 C · 默认收起，按需展开</div>
+      <div style="border:1px solid #e2e8f0;border-radius:9px;background:white;padding:12px;font:13px/1.55 system-ui;color:#334155;">
+        <div style="margin-bottom:8px;">西区销售额最高，为 <b>233,014 元</b>。</div>
+        <div style="border-top:1px solid #e2e8f0;padding-top:9px;color:#1d4ed8;font-size:11px;">▸ 查看图表与计算依据</div>
+        <div style="margin-top:8px;height:52px;background:#eff6ff;border-radius:5px;color:#1d4ed8;font-size:10px;padding:10px;">点击后展开图表、公式、来源列和证据状态</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>结论优先，图表按需展开</h3>
+      <p>页面最简洁，避免每个问题都占很大空间；适合图表只是辅助证据的场景。</p>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h3>我的初步建议</h3>
+  <p>优先考虑 <b>方案 B</b>：把“结论、图表、关键发现、计算状态”作为一个完整结果单元，既不会把图表藏在思考过程，也能和溯源功能接上。</p>
+</div>
