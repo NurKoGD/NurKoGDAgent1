@@ -288,7 +288,11 @@ export default function App() {
 
         <div className="flex min-w-0 flex-1 flex-col bg-surface">
           {sessionId ? (
-            <ChatPanel key={sessionId} sessionId={sessionId} />
+            <ChatPanel
+              key={sessionId}
+              sessionId={sessionId}
+              schema={dataset && currentSession?.dataset_id === dataset.id ? dataset.schema : undefined}
+            />
           ) : dataset ? (
             /* 数据在，但没打开对话 —— 比如刚把当前会话删了 */
             <NoSession

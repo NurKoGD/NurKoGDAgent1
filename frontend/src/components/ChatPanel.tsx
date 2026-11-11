@@ -12,22 +12,23 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAnalysis, type Turn } from '../hooks/useAnalysis'
+import { buildQuestionSuggestions } from '../lib/questionSuggestions'
 import { answerStatus } from '../lib/turns'
+import type { Schema } from '../lib/api'
 import { evidenceDisplayStatus } from '../lib/provenance'
 import Markdown from './Markdown'
 import ThoughtTrail from './ThoughtTrail'
 import ProvenancePanel from './ProvenancePanel'
 import ChartResultCard from './ChartResultCard'
 
-const EXAMPLES = [
-  '这份数据有多少行多少列？',
-  '哪个月卖得最好？',
-  '各门店的销售额占比是多少？',
-  '把各门店销售额画成柱状图',
-]
-
 /** 空状态：给几个能直接点的例子，而不是一片空白。 */
-function Examples({ onPick }: { onPick: (q: string) => void }) {
+function Examples({
+  onPick,
+  suggestions,
+}: {
+  onPick: (q: string) => void
+  suggestions: string[]
+}) {
   return (
     <div className="mx-auto max-w-md py-10 text-center">
       <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-surface-raised">
@@ -36,7 +37,7 @@ function Examples({ onPick }: { onPick: (q: string) => void }) {
       <p className="text-sm text-fg-muted">数据已就绪，问点什么吧</p>
       <p className="mt-1 text-xs text-fg-subtle">Agent 会自己写代码去算，过程全程可见</p>
       <div className="mt-5 flex flex-col gap-2">
-        {EXAMPLES.map((ex) => (
+        {suggestions.map((ex) => (
           <button
             key={ex}
             onClick={() => onPick(ex)}
@@ -319,11 +320,18 @@ function TurnView({
   )
 }
 
-export default function ChatPanel({ sessionId }: { sessionId: string }) {
+export default function ChatPanel({
+  sessionId,
+  schema,
+}: {
+  sessionId: string
+  schema?: Schema | null
+}) {
   const { turns, running, loadingHistory, send, stop, retry } = useAnalysis(sessionId)
   const [input, setInput] = useState('')
   const [startedAt, setStartedAt] = useState(0)
   const [evidenceTurn, setEvidenceTurn] = useState<Turn | null>(null)
+  const suggestions = buildQuestionSuggestions(schema)
 
   // 只追踪"用户是否贴着底部"。原来每来一条事件就强制滚到底，
   // 用户想往上翻的时候会被一直拽回来 —— 很烦。
@@ -380,7 +388,9 @@ export default function ChatPanel({ sessionId }: { sessionId: string }) {
             </div>
           )}
 
-          {!loadingHistory && turns.length === 0 && <Examples onPick={submit} />}
+          {!loadingHistory && turns.length === 0 && (
+            <Examples onPick={submit} suggestions={suggestions} />
+          )}
 
           {!loadingHistory &&
             turns.map((t, i) => (

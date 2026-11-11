@@ -157,18 +157,37 @@ export function evidenceDisplayStatus(status: unknown): string {
 export function evidenceStatusLabel(status: unknown): string {
   switch (evidenceDisplayStatus(status)) {
     case 'computed_exact':
-      return '已由代码计算，且与结论对应'
+      return '代码算出，且含义与这条事实对应'
     case 'computed_partial':
-      return '部分关键事实已确认'
+      return '只有部分内容已确认，建议检查其余事实'
     case 'computed_coarse':
-      return '计算得到，语义待确认'
+      return '找到代码结果，但它与这条结论的对应关系待核对'
     case 'semantic_mismatch':
-      return '与已记录的代码事实不一致'
+      return '与代码记录的事实不一致，建议核对'
     case 'model_stated':
     case 'unverified':
-      return '未找到对应的代码计算证据'
+      return '未找到对应代码结果，建议核对'
     default:
       return '状态待确认'
+  }
+}
+
+/** 结论级摘要；它描述整条 Claim 的覆盖情况，不替代单项事实状态。 */
+export function claimStatusLabel(status: unknown): string {
+  switch (evidenceDisplayStatus(status)) {
+    case 'computed_exact':
+      return '本条结论中的关键事实都找到了对应的代码结果'
+    case 'computed_partial':
+      return '本条结论只有部分关键事实找到代码结果，建议检查其余内容'
+    case 'computed_coarse':
+      return '找到代码结果，但它与本条结论的对应关系待核对'
+    case 'semantic_mismatch':
+      return '代码记录与本条结论不一致，建议核对'
+    case 'model_stated':
+    case 'unverified':
+      return '未找到本条结论对应的代码结果，建议复核'
+    default:
+      return '本条结论的证据状态待确认'
   }
 }
 

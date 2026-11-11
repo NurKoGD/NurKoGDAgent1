@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { getProvenance, type ProvenanceData } from '../lib/api'
 import {
   artifactsForEvidence,
+  claimStatusLabel,
   evidenceDisplayStatus,
   evidenceStatusLabel,
   mergeEvidence,
@@ -165,8 +166,10 @@ export default function ProvenancePanel({
             </p>
           </section>
           <p className="rounded-md bg-surface-sunken p-3 text-xs text-fg-muted">
-            当前仅展示你点击的这一轮结论对应的证据。状态表示代码执行结果与结论的对应程度，
-            不代表公式或业务口径已经独立证明正确。
+            当前仅展示你点击的这一轮结论对应的证据。结论状态概括整条结论的证据覆盖情况；
+            每条关键事实的状态说明它是否找到对应代码结果、含义是否匹配。
+            看到“待核对”时，请展开下方计算依据，重点检查执行代码、事实标签、维度、单位和来源列。
+            这些记录不独立证明公式或业务口径一定正确。
           </p>
           <section>
             <h3 className="text-xs font-medium text-fg-muted">结论与关键事实</h3>
@@ -191,7 +194,7 @@ export default function ProvenancePanel({
                   >
                     <p>{String(claim.text ?? '')}</p>
                     <p className="mt-1 text-xs text-fg-muted">
-                      整体状态：{evidenceStatusLabel(claim.semantic_status)}
+                      结论状态：{claimStatusLabel(claim.semantic_status)}
                     </p>
                     {evidence.length === 0 ? (
                       <p className="mt-2 text-xs text-fg-muted">

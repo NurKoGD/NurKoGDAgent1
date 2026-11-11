@@ -266,6 +266,46 @@ def test_number_evidence_does_not_show_markdown_list_ordinals(tmp_path):
     assert [item["text"] for item in evidence] == ["59,731.5", "58,775.5"]
 
 
+def test_number_evidence_ignores_explicit_markdown_table_rank_column(tmp_path):
+    df = pd.DataFrame({"value": [1, 2, 59731.5, 58775.5]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run(
+        {"code": "print('1 2 59731.5 58775.5')"},
+        ctx,
+    )
+
+    evidence = annotate_answer_numbers(
+        "| 排名 | 月份 | 销售额 |\n"
+        "| --- | --- | ---: |\n"
+        "| 1 | 2026-06 | 59731.5 |\n"
+        "| 2 | 2026-05 | 58775.5 |",
+        recorder.artifacts,
+    )
+
+    assert [item["text"] for item in evidence] == ["59731.5", "58775.5"]
+
+
+def test_number_evidence_keeps_business_numbers_in_markdown_table(tmp_path):
+    df = pd.DataFrame({"value": [1, 2, 100, 200]})
+    recorder = ProvenanceRecorder(session_id="s1", run_id="r1")
+    ctx = ToolContext(df=df, sandbox=Sandbox(df, tmp_path), provenance=recorder)
+    RunPythonTool().run(
+        {"code": "print('1 2 100 200')"},
+        ctx,
+    )
+
+    evidence = annotate_answer_numbers(
+        "| 门店编号 | 销售额 |\n"
+        "| ---: | ---: |\n"
+        "| 1 | 100 |\n"
+        "| 2 | 200 |",
+        recorder.artifacts,
+    )
+
+    assert [item["text"] for item in evidence] == ["1", "100", "2", "200"]
+
+
 def test_publish_metric_creates_semantic_artifact(tmp_path):
     df = pd.DataFrame({"月份": ["九月"], "金额": [2374.5]})
     recorder = ProvenanceRecorder(session_id="s1", run_id="r1")

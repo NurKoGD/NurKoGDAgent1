@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   artifactsForEvidence,
+  claimStatusLabel,
   evidenceDisplayStatus,
   evidenceStatusLabel,
   mergeEvidence,
@@ -155,17 +156,40 @@ test('证据保留的 Artifact ID 只关联对应的计算依据', () => {
 })
 
 test('内部证据状态转换为用户能看懂的中文', () => {
-  assert.equal(evidenceStatusLabel('computed_exact'), '已由代码计算，且与结论对应')
-  assert.equal(evidenceStatusLabel('computed_partial'), '部分关键事实已确认')
+  assert.equal(evidenceStatusLabel('computed_exact'), '代码算出，且含义与这条事实对应')
+  assert.equal(evidenceStatusLabel('computed_partial'), '只有部分内容已确认，建议检查其余事实')
   assert.equal(
     evidenceStatusLabel('computed_coarse'),
-    '计算得到，语义待确认',
+    '找到代码结果，但它与这条结论的对应关系待核对',
   )
-  assert.equal(evidenceStatusLabel('computed'), '计算得到，语义待确认')
+  assert.equal(evidenceStatusLabel('computed'), '找到代码结果，但它与这条结论的对应关系待核对')
   assert.equal(evidenceDisplayStatus('computed'), 'computed_coarse')
   assert.equal(evidenceDisplayStatus('computed_exact'), 'computed_exact')
-  assert.equal(evidenceStatusLabel('model_stated'), '未找到对应的代码计算证据')
-  assert.equal(evidenceStatusLabel('unverified'), '未找到对应的代码计算证据')
-  assert.equal(evidenceStatusLabel('semantic_mismatch'), '与已记录的代码事实不一致')
+  assert.equal(evidenceStatusLabel('model_stated'), '未找到对应代码结果，建议核对')
+  assert.equal(evidenceStatusLabel('unverified'), '未找到对应代码结果，建议核对')
+  assert.equal(evidenceStatusLabel('semantic_mismatch'), '与代码记录的事实不一致，建议核对')
   assert.equal(evidenceStatusLabel('future_status'), '状态待确认')
+})
+
+test('结论整体状态与单项证据状态分别说明覆盖情况和下一步', () => {
+  assert.equal(
+    claimStatusLabel('computed_exact'),
+    '本条结论中的关键事实都找到了对应的代码结果',
+  )
+  assert.equal(
+    claimStatusLabel('computed_partial'),
+    '本条结论只有部分关键事实找到代码结果，建议检查其余内容',
+  )
+  assert.equal(
+    claimStatusLabel('computed_coarse'),
+    '找到代码结果，但它与本条结论的对应关系待核对',
+  )
+  assert.equal(
+    claimStatusLabel('semantic_mismatch'),
+    '代码记录与本条结论不一致，建议核对',
+  )
+  assert.equal(
+    claimStatusLabel('unverified'),
+    '未找到本条结论对应的代码结果，建议复核',
+  )
 })

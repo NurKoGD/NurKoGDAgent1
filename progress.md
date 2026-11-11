@@ -21,6 +21,16 @@
 - 后端样例从前 5 行扩大为最多 50 行，供弹窗内部滚动查看。
 - 验证：后端数据服务测试 6 passed；前端 `npm test` 73 passed；`npm run build` 成功；`git diff --check` 通过。
 
+## 2026-10-09：新建对话推荐问题动态化
+
+- 根因：`ChatPanel` 的 `EXAMPLES` 固定写死了月份、门店和销售额场景。
+- 新增 `questionSuggestions.ts`，依据当前 CSV 的日期/分类/数值列生成最多 4 条推荐问题。
+- ID、编号、订单号等标识列不作为数值指标；无足够列语义时使用缺失值和数据规模等通用问题。
+- `App` 将与当前 session 匹配的数据集 schema 传给 ChatPanel，避免切换数据集时串用旧列名。
+- 新增动态生成器测试、跨领域 schema 测试和前端接线守卫测试。
+- 当前验证：前端全量 `80 passed`；图表意图回归测试 `9 passed`；`npm run build` 成功；`git diff --check` 通过。
+- 补充日期+数值列的折线图推荐、分类+数值列的柱状图推荐；两类字段同时存在时两种绘图入口都会保留在前 4 条推荐内。
+
 ## 2026-10-04：通用事实语义确认
 
 - 在现有 `ArtifactRecord` / `publish_metric()` 兼容层上增加通用 `publish_fact()`。

@@ -55,6 +55,11 @@ _LOW_SIGNAL_CONTEXT_RE = re.compile(
     r"中间|步骤|索引|序号|记录|临时|循环|行号|下标|内部值|中间结果",
     re.IGNORECASE,
 )
+_MARKDOWN_TABLE_SEPARATOR_CELL_RE = re.compile(r"^:?-{3,}:?$")
+_RANK_COLUMN_HEADER_RE = re.compile(
+    r"^(?:序号|排名|名次|rank(?:ing)?|row\s*(?:number|no\.?)?|#)$",
+    re.IGNORECASE,
+)
 
 
 def _uid(prefix: str) -> str:
@@ -573,11 +578,115 @@ def _should_hide_unstructured_number(
 
 
 def _non_claim_number_spans(answer: str) -> list[tuple[int, int]]:
-    """Return dates/month mentions and Markdown list markers, not numeric claims."""
+    """Return spans that are structural markers rather than numeric claims.
+
+    A Markdown table cell is ignored only when its column has an explicit
+    ordinal/ranking header.  We deliberately do not infer a rank column merely
+    from consecutive values: identifiers, months, quantities, and other
+    business numbers can also be consecutive.
+    """
     spans = [(match.start(), match.end()) for match in _MONTH_MENTION_RE.finditer(answer)]
     for line in re.finditer(r"(?m)^\s*\d+[.)](?=\s)", answer):
         spans.append((line.start(), line.end()))
+    spans.extend(_markdown_rank_cell_spans(answer))
     return spans
+
+
+def _markdown_rank_cell_spans(answer: str) -> list[tuple[int, int]]:
+    """Return numeric spans in explicitly labelled Markdown rank columns."""
+    lines = list(re.finditer(r"(?m)^[^\r\n]*(?:\r?\n|$)", answer))
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index + 1 < len(lines):
+        header_match = lines[index]
+        separator_match = lines[index + 1]
+        header_text = header_match.group(0).rstrip("\r\n")
+        separator_text = separator_match.group(0).rstrip("\r\n")
+        header_cells = _markdown_table_cells(header_text, header_match.start())
+        separator_cells = _markdown_table_cells(separator_text, separator_match.start())
+        if not header_cells or len(header_cells) != len(separator_cells):
+            index += 1
+            continue
+        if not all(
+            _MARKDOWN_TABLE_SEPARATOR_CELL_RE.fullmatch(cell_text.strip())
+            for _, _, cell_text in separator_cells
+        ):
+            index += 1
+            continue
+        rank_columns = {
+            column
+            for column, (_, _, cell_text) in enumerate(header_cells)
+            if _RANK_COLUMN_HEADER_RE.fullmatch(
+                re.sub(r"\s+", " ", cell_text.strip())
+            )
+        }
+        if not rank_columns:
+            index += 1
+            continue
+
+        row_index = index + 2
+        while row_index < len(lines):
+            row_match = lines[row_index]
+            row_text = row_match.group(0).rstrip("\r\n")
+            row_cells = _markdown_table_cells(row_text, row_match.start())
+            if len(row_cells) != len(header_cells):
+                break
+            for column in rank_columns:
+                cell_start, cell_end, _ = row_cells[column]
+                for number_match in NUMBER_RE.finditer(
+                    answer[cell_start:cell_end]
+                ):
+                    spans.append(
+                        (cell_start + number_match.start(), cell_start + number_match.end())
+                    )
+            row_index += 1
+        index = max(index + 1, row_index)
+    return spans
+
+
+def _markdown_table_cells(
+    line: str,
+    line_start: int,
+) -> list[tuple[int, int, str]]:
+    """Return content spans for one pipe-delimited Markdown table row."""
+    if "|" not in line:
+        return []
+    left_trimmed = line.lstrip()
+    leading_offset = len(line) - len(left_trimmed)
+    content = left_trimmed
+    content_start = line_start + leading_offset
+    if content.startswith("|"):
+        content = content[1:]
+        content_start += 1
+    if content.endswith("|"):
+        content = content[:-1]
+    cells: list[tuple[int, int, str]] = []
+    cell_start = 0
+    for match in re.finditer(r"(?<!\\)\|", content):
+        raw_start = cell_start
+        raw_end = match.start()
+        raw = content[raw_start:raw_end]
+        leading = len(raw) - len(raw.lstrip())
+        trailing = len(raw.rstrip())
+        cells.append(
+            (
+                content_start + raw_start + leading,
+                content_start + raw_start + trailing,
+                raw.strip(),
+            )
+        )
+        cell_start = match.end()
+    raw = content[cell_start:]
+    leading = len(raw) - len(raw.lstrip())
+    trailing = len(raw.rstrip())
+    cells.append(
+        (
+            content_start + cell_start + leading,
+            content_start + cell_start + trailing,
+            raw.strip(),
+        )
+    )
+    return cells
 
 
 def annotate_answer_facts(

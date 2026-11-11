@@ -205,3 +205,16 @@ test('数据预览默认只显示摘要，详细检查使用可关闭弹窗', ()
   assert.match(src, /setDialogOpen\(true\)/, '底部摘要没有打开弹窗状态')
   assert.match(src, /数据样例/, '弹窗没有数据样例区域')
 })
+
+test('新对话推荐问题必须根据当前数据集 schema 动态生成', () => {
+  const chatPanel = readFileSync(join(SRC, 'components/ChatPanel.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  const app = readFileSync(join(SRC, 'App.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  assert.match(chatPanel, /buildQuestionSuggestions\(schema\)/, '空状态没有根据 schema 生成推荐问题')
+  assert.doesNotMatch(chatPanel, /const\s+EXAMPLES\s*=/, 'ChatPanel 仍保留写死的推荐问题常量')
+  assert.match(app, /<ChatPanel[\s\S]*schema=\{[^}]*dataset\.schema/, 'App 没有把当前数据集 schema 传给 ChatPanel')
+})

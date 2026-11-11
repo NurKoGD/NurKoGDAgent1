@@ -149,7 +149,10 @@ test('老数据且 unverified 为空 → none（不显示任何状态条）', ()
 })
 
 test('语义聚合状态展示“部分语义已确认”', () => {
-  assert.equal(semanticStatusLabel('computed_partial'), '部分语义已确认')
+  assert.equal(
+    semanticStatusLabel('computed_partial'),
+    '部分关键事实已确认，建议检查其余内容',
+  )
 })
 
 test('什么都没有 → none', () => {

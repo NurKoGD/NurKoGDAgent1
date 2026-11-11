@@ -188,11 +188,14 @@ export function answerStatus(t: Turn): AnswerStatus {
 }
 
 export function semanticStatusLabel(status: unknown): string {
-  if (status === 'computed_exact') return '代码计算且语义已确认'
-  if (status === 'computed_partial') return '部分语义已确认'
-  if (status === 'computed_coarse') return '代码计算，语义待确认'
-  if (status === 'semantic_mismatch') return '计算存在，但语义不一致'
-  if (status === 'computed') return '代码计算'
-  if (status === 'model_stated' || status === 'unverified') return '模型给出，需复核'
-  return String(status ?? '未验证')
+  if (status === 'computed_exact') return '代码算出，且含义与结论对应'
+  if (status === 'computed_partial') return '部分关键事实已确认，建议检查其余内容'
+  if (status === 'computed_coarse' || status === 'computed') {
+    return '找到代码结果，但与结论的对应关系待核对'
+  }
+  if (status === 'semantic_mismatch') return '代码记录与结论不一致，建议核对'
+  if (status === 'model_stated' || status === 'unverified') {
+    return '未找到对应代码结果，建议复核'
+  }
+  return String(status ?? '证据状态待确认')
 }
